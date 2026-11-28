@@ -40,6 +40,7 @@ export function installShim(link, { global = globalThis } = {}) {
       : new NativeWebSocket(input, protocols);
   }
   Object.setPrototypeOf(ScopedWebSocket, NativeWebSocket);
+  Object.defineProperty(ScopedWebSocket, 'mediaAvailable', {get: () => link.mediaAvailable === true});
   ScopedWebSocket.prototype = NativeWebSocket.prototype;
   Object.defineProperty(ScopedWebSocket, Symbol.hasInstance, {
     value: (object) => object instanceof RemoteSocket || object instanceof NativeWebSocket,

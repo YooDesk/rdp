@@ -136,6 +136,7 @@ export async function connectPreferred({
       let closed = false;
       return {
         ...link,
+        get mediaAvailable() { return link.mediaAvailable === true; },
         path,
         attempts,
         selectedPair: async () => pair,

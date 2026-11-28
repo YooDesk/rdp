@@ -28,7 +28,7 @@ export class RemoteSocket extends EventTarget {
   _failed = false;
   _sendChain = Promise.resolve();
 
-  constructor(http, input, protocols = []) {
+  constructor(http, input, protocols = [], {maxLength = 2 * 1024 * 1024} = {}) {
     super();
     const address = new URL(input, http.context.origin);
     if (!['ws:', 'wss:'].includes(address.protocol))
@@ -41,7 +41,7 @@ export class RemoteSocket extends EventTarget {
     const driver = (this._driver = new Client(address.href, {
       masking: true,
       protocols,
-      maxLength: 2 * 1024 * 1024,
+      maxLength,
     }));
     driver.setHeader('Origin', new URL(http.context.origin).origin);
     this._header = this._stream.writeAsync(
@@ -59,7 +59,7 @@ export class RemoteSocket extends EventTarget {
     driver.on('open', () => {
       this.readyState = 1;
       this.protocol = driver.protocol ?? '';
-      this.dispatchEvent(new Event('open'));
+      this._opened();
     });
     driver.on('error', (error) => this._fail(error));
     driver.on('close', (event) => {
@@ -67,12 +67,7 @@ export class RemoteSocket extends EventTarget {
       void this._drain();
     });
     driver.messages.on('data', (message) => {
-      let data = message;
-      if (typeof message !== 'string') {
-        const bytes = new Uint8Array(message);
-        data = this.binaryType === 'arraybuffer' ? bytes.buffer : new Blob([bytes]);
-      }
-      this.dispatchEvent(new MessageEvent('message', { data, origin: address.origin }));
+      this._receive(message, address.origin);
     });
     this._stream.onData = (bytes) => {
       try {
@@ -91,6 +86,17 @@ export class RemoteSocket extends EventTarget {
         if (this.readyState === 0) driver.start();
       })
       .catch((error) => this._fail(error));
+  }
+
+  _opened() { this.dispatchEvent(new Event('open')); }
+
+  _receive(message, origin) {
+    let data = message;
+    if (typeof message !== 'string') {
+      const bytes = new Uint8Array(message);
+      data = this.binaryType === 'arraybuffer' ? bytes.buffer : new Blob([bytes]);
+    }
+    this.dispatchEvent(new MessageEvent('message', {data, origin}));
   }
 
   get bufferedAmount() {

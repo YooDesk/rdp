@@ -1,6 +1,7 @@
 import { dataChannelMux, bindMux } from './channel.js';
 import { RemoteHTTP, validateContext } from './http.js';
-import { RemoteSocket } from './socket.js';
+import { MediaPeer } from './media-peer.js';
+import { openMediaSocket } from './media-socket.js';
 
 export class ConnectivityError extends Error {}
 
@@ -12,6 +13,7 @@ export async function connectRTC({
   context,
   grant,
   getGrant,
+  enableMedia = true,
   timeoutMs = 15000,
   signal,
 }) {
@@ -19,9 +21,10 @@ export async function connectRTC({
   if (!configuration || !signaling || typeof signaling.onClose !== 'function' || timeoutMs <= 0)
     throw new TypeError('explicit RTC configuration and signaling required');
   const pc = new RTCPeerConnection(configuration);
+  const mediaPeer = enableMedia ? new MediaPeer(pc) : null;
   const channel = pc.createDataChannel('raccess.data.v2', {
     ordered: true,
-    protocol: 'raccess.data.v2',
+    protocol: 'raccess.data.v2' + (enableMedia ? '+media1' : ''),
   });
   let resolve;
   let reject;
@@ -46,13 +49,13 @@ export async function connectRTC({
     if (done) {
       cleanup();
       mux?._close();
-      pc.close();
+      mediaPeer?.close(); pc.close();
       return;
     }
     done = true;
     cleanup();
     channel.close();
-    pc.close();
+    mediaPeer?.close(); pc.close();
     reject(error);
   };
   const timer = setTimeout(
@@ -101,7 +104,7 @@ export async function connectRTC({
         if (done) return;
         mux = dataChannelMux(channel, () => {
           cleanup();
-          pc.close();
+          mediaPeer?.close(); pc.close();
         });
         // 握手期间可能已经续租；绑定前交接原续租维护，使用已确认的最新 grant。
         const leaseVersion = await bindMux(mux, getGrant ? await getGrant() : grant);
@@ -115,14 +118,15 @@ export async function connectRTC({
         resolve({
           mux,
           http: new RemoteHTTP(mux, context),
+          get mediaAvailable() { return mediaPeer?.available === true; },
           openSocket(url, protocols) {
-            return new RemoteSocket(this.http, url, protocols);
+            return openMediaSocket(this.http, url, protocols, mediaPeer);
           },
           leaseVersion,
           close() {
             cleanup();
             mux._close();
-            pc.close();
+            mediaPeer?.close(); pc.close();
           },
           async selectedPair() {
             const stats = await pc.getStats();
