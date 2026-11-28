@@ -48,7 +48,7 @@ impl Description {
     }
 }
 
-#[derive(Default, Debug, PartialEq, Eq)]
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
 /// Backend-order validator; errors leave the accepted chain unchanged.
 pub struct Sender {
     epoch: u32,
