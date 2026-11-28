@@ -157,11 +157,13 @@ export class MediaReceiver {
     if (this.closed || this.paused) return;
     const time = this.now(), wait = Math.min(800, Math.max(60, this.waitMs()));
     if (this.next === null) {
-      if (this.frames.size && time - this.epochSince >= wait) this.gap('missing-reset');
+      // Epoch starts are reliable; leave room for SCTP timeout recovery.
+      if (this.frames.size && time - this.epochSince >= Math.max(wait, 800)) this.gap('missing-reset');
       return;
     }
     const frame = this.frames.get(this.next);
-    if ((frame && time - frame.last >= wait) || (!frame && this.missingSince !== null && time - this.missingSince >= wait)) this.gap('stalled');
+    const deadline = frame?.flags & 1 ? Math.max(wait, 800) : wait;
+    if ((frame && time - frame.last >= deadline) || (!frame && this.missingSince !== null && time - this.missingSince >= wait)) this.gap('stalled');
   }
 }
 

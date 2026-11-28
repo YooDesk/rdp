@@ -81,9 +81,24 @@ test('only payload progress postpones a stall, while a progressing large reset c
   f.advance(80);
   assert.equal(f.gaps.length, 0);
   f.push(1, [3], {total: 4, offset: 2});
-  f.advance(11);
+  f.advance(721);
   assert.equal(f.gaps.length, 1);
   assert.equal(f.memory.used, 0);
+});
+
+test('reliable reference fragments can finish after the expiring-lane deadline', () => {
+  const f = fixture();
+  f.push(1, [1]);
+  f.push(2, [2], {flags: 1, total: 3});
+  f.advance(301);
+  assert.equal(f.gaps.length, 0);
+  f.advance(220);
+  f.push(2, [3,4], {flags: 1, total: 3, offset: 1});
+  assert.equal(f.gaps.length, 0);
+  assert.deepEqual([...f.messages[1].bytes], [2,3,4]);
+  f.push(3, [5], {flags: 0, total: 3});
+  f.advance(91);
+  assert.equal(f.gaps.length, 1);
 });
 
 test('a missing message requests recovery once; old and incomplete epochs never reach the decoder', () => {
