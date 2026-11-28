@@ -14,15 +14,17 @@ class Channel extends EventTarget {
   message(data) { this.dispatchEvent(new MessageEvent('message', {data})); }
   close() { if (this.readyState === 'closed') return; this.readyState='closed'; this.dispatchEvent(new Event('close')); }
 }
-function fixture() {
+function fixture(profile = 'legacy200') {
+  const suffix = profile === 'recovery400' ? '.recovery400' : '';
+  const ttlMs = profile === 'recovery400' ? 400 : 200;
   let time = 0;
   const pc = new EventTarget();
-  const peer = new MediaPeer(pc, {now:()=>time,waitMs:()=>90});
+  const peer = new MediaPeer(pc, {now:()=>time,waitMs:()=>90,profile});
   const add = channel => {const event=new Event('datachannel'); event.channel=channel; pc.dispatchEvent(event); return channel;};
-  const cap=add(new Channel(MEDIA_CAP_PROTOCOL));
-  cap.message(encodeMediaControl({kind:'hello',v:1,peer:peerID,fragmentBytes:4096,frameBytes:33554432,flows:4,ttlMs:200}));
-  const channel = critical => add(new Channel(`raccess.media-${critical?'critical':'normal'}.v1:7`, {
-    protocol:`raccess.media-${critical?'critical':'normal'}.v1`,ordered:false,maxPacketLifeTime:critical?null:200}));
+  const cap=add(new Channel(MEDIA_CAP_PROTOCOL + suffix));
+  cap.message(encodeMediaControl({kind:'hello',v:1,peer:peerID,fragmentBytes:4096,frameBytes:33554432,flows:4,ttlMs}, profile));
+  const channel = critical => add(new Channel(`raccess.media-${critical?'critical':'normal'}.v1${suffix}:7`, {
+    protocol:`raccess.media-${critical?'critical':'normal'}.v1${suffix}`,ordered:false,maxPacketLifeTime:critical?null:ttlMs}));
   const ready={kind:'ready',v:1,peer:peerID,flow:7,nonce};
   const messages=[], gaps=[],failures=[];
   let bound=0;
@@ -35,6 +37,31 @@ function fixture() {
     flags:message===1?3:0,data:bytes,...options}).buffer);
   return {peer,pc,cap,channel,ready,attach,messages,gaps,failures,raw,push,bound:()=>bound,advance(ms){time+=ms;peer.tick();}};
 }
+
+test('explicit recovery profile binds 400ms channels and permits bounded timeout recovery', () => {
+  const f=fixture('recovery400');
+  try {
+    const critical=f.channel(true), normal=f.channel(false);f.attach();f.push(critical,1,f.raw());
+    const bytes=f.raw(1,0);
+    f.push(normal,2,bytes.subarray(0,5),{total:bytes.length});
+    f.advance(401);assert.equal(f.gaps.length,0);
+    f.push(normal,2,bytes.subarray(5),{offset:5,total:bytes.length});
+    assert.equal(f.messages.length,2);
+    f.cap.message(encodeMediaControl({kind:'frame',v:1,peer:peerID,flow:7,epoch:1,message:'3',total:25,flags:0},'recovery400'));
+    f.advance(601);assert.equal(f.gaps.length,1);
+  } finally { f.peer.close(); }
+});
+
+test('recovery negotiation rejects legacy channels and substituted channel lifetimes', () => {
+  for (const legacy of [true,false]) {
+    const f=fixture('recovery400');
+    try {
+      const protocol=legacy?'raccess.media-normal.v1':'raccess.media-normal.v1.recovery400';
+      assert.throws(()=>f.peer.accept(new Channel(protocol+':7',{protocol,ordered:false,maxPacketLifeTime:200})),/reliability/);
+    } finally { f.peer.close(); }
+  }
+  assert.throws(()=>new MediaPeer(new EventTarget(),{profile:'recovery401'}),/unknown/);
+});
 
 test('Native channels and authorized ready may arrive in either order; bind is sent once', () => {
   for (const readyFirst of [false,true]) {

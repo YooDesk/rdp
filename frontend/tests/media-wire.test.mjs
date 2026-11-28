@@ -4,6 +4,14 @@ import {readFile} from 'node:fs/promises';
 import {decodeMediaControl, decodeMediaFragment, encodeMediaFragment, decodeMediaEnvelope, decodeMediaWsFrame} from '../packages/transport/media-wire.js';
 
 const vectors = JSON.parse(await readFile(new URL('../../protocol/media-lane-v1-vectors.json', import.meta.url), 'utf8'));
+const recoveryVectors = JSON.parse(await readFile(new URL('../../protocol/media-recovery400-vectors.json', import.meta.url), 'utf8'));
+
+test('explicit recovery profiles share strict positive and negative control vectors', () => {
+  for (const row of recoveryVectors.control) {
+    if (row.valid) assert.doesNotThrow(() => decodeMediaControl(row.text, row.profile), row.name);
+    else assert.throws(() => decodeMediaControl(row.text, row.profile), row.name);
+  }
+});
 
 test('independent media WS validates boundaries before exposing opaque payload', () => {
   for (const row of vectors.websockets) {

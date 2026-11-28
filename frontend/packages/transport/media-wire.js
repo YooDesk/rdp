@@ -8,6 +8,13 @@ export const MEDIA_ENVELOPE = 20;
 export const MEDIA_WS_PROTOCOL = 'raccess.media-ws.v1';
 export const MEDIA_CAP_PROTOCOL = 'raccess.media-cap.v1';
 
+// 恢复配置单独协商，不改变历史 v1 的默认值或二进制布局。
+export function mediaProfile(name = 'legacy200') {
+  if (name === 'legacy200') return {suffix:'', ttlMs:200, waitMs:0, request:'+media1'};
+  if (name === 'recovery400') return {suffix:'.recovery400', ttlMs:400, waitMs:600, request:'+media1.recovery400'};
+  throw new TypeError('unknown media recovery profile');
+}
+
 const uint = (value, minimum = 0, maximum = 0xffffffff) => Number.isInteger(value) && value >= minimum && value <= maximum;
 const nonce = (value) => typeof value === 'string' && /^[0-9a-f]{32}$/.test(value) && !/^0+$/.test(value);
 const flagsValid = (flags) => flags === 0 || flags === 1 || flags === 3;
@@ -45,7 +52,8 @@ function flatControl(text) {
   return values;
 }
 
-export function decodeMediaControl(text) {
+export function decodeMediaControl(text, profile = 'legacy200') {
+  const selected = mediaProfile(profile);
   const control = flatControl(text);
   const keys = control.kind === 'hello'
     ? ['kind', 'v', 'peer', 'fragmentBytes', 'frameBytes', 'flows', 'ttlMs']
@@ -55,7 +63,7 @@ export function decodeMediaControl(text) {
       control.v !== 1 || !nonce(control.peer)) throw new TypeError('media control fields');
   if (control.kind === 'hello') {
     if (control.fragmentBytes !== MEDIA_FRAGMENT || control.frameBytes !== MEDIA_FRAME ||
-        control.flows !== MEDIA_FLOWS || control.ttlMs !== MEDIA_TTL) throw new TypeError('media profile invalid');
+        control.flows !== MEDIA_FLOWS || control.ttlMs !== selected.ttlMs) throw new TypeError('media profile invalid');
   } else if (control.kind === 'frame') {
     if (!uint(control.flow, 1) || !uint(control.epoch, 1) || !uint(control.total, 1, MEDIA_FRAME) ||
         !flagsValid(control.flags) || typeof control.message !== 'string' || !/^[1-9][0-9]{0,19}$/.test(control.message) ||
@@ -66,9 +74,9 @@ export function decodeMediaControl(text) {
   return control;
 }
 
-export function encodeMediaControl(value) {
+export function encodeMediaControl(value, profile = 'legacy200') {
   const text = JSON.stringify(value);
-  decodeMediaControl(text);
+  decodeMediaControl(text, profile);
   return text;
 }
 

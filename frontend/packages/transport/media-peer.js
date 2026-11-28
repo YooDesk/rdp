@@ -1,11 +1,12 @@
-import {decodeMediaControl, encodeMediaControl, decodeMediaWsFrame, MEDIA_CAP_PROTOCOL} from './media-wire.js';
+import {decodeMediaControl, encodeMediaControl, decodeMediaWsFrame, MEDIA_CAP_PROTOCOL, mediaProfile} from './media-wire.js';
 import {MediaMemory, MediaReceiver} from './media-receiver.js';
 
 // 一台 Native PC 的能力与流绑定。这里只管理 Native 已授权的消息流；资源
 // 请求仍走原 HTTP/yamux。浏览器不主动创建未知通道，也不重放业务请求。
 export class MediaPeer {
-  constructor(pc, {now = () => performance.now(), waitMs = () => 300, tickMs = 30} = {}) {
-    Object.assign(this, {pc, now, waitMs});
+  constructor(pc, {now = () => performance.now(), waitMs = () => 300, tickMs = 30, profile = 'legacy200'} = {}) {
+    const selected = mediaProfile(profile);
+    Object.assign(this, {pc, now, profile, selected, waitMs: () => Math.max(waitMs(), selected.waitMs)});
     this.memory = new MediaMemory();
     this.flows = new Map();
     this.hello = null;
@@ -34,13 +35,13 @@ export class MediaPeer {
   accept(channel) {
     if (this.closed) { channel.close(); return; }
     channel.binaryType = 'arraybuffer';
-    if (channel.label === MEDIA_CAP_PROTOCOL) {
-      if (this.cap || channel.protocol !== MEDIA_CAP_PROTOCOL || !channel.ordered ||
+    if (channel.label === MEDIA_CAP_PROTOCOL + this.selected.suffix) {
+      if (this.cap || channel.protocol !== MEDIA_CAP_PROTOCOL + this.selected.suffix || !channel.ordered ||
           channel.maxRetransmits !== null || channel.maxPacketLifeTime !== null) throw new TypeError('media capability channel');
       this.cap = channel;
       channel.addEventListener('message', ({data}) => {
         try {
-          const control = decodeMediaControl(data);
+          const control = decodeMediaControl(data, this.profile);
           if (control.kind === 'hello') {
             if (this.hello) throw new TypeError('media hello replay');
             this.hello = control;
@@ -59,11 +60,12 @@ export class MediaPeer {
       channel.addEventListener('error', () => this.close(new Error('media capability failed')));
       return;
     }
-    const match = /^raccess\.media-(critical|normal)\.v1:([1-9][0-9]{0,9})$/.exec(channel.label);
+    const match = /^raccess\.media-(critical|normal)\.v1(?:\.recovery400)?:([1-9][0-9]{0,9})$/.exec(channel.label);
     if (!match || Number(match[2]) > 0xffffffff) throw new TypeError('unknown media channel');
     const critical = match[1] === 'critical';
-    if (channel.protocol !== `raccess.media-${match[1]}.v1` || channel.ordered || channel.maxRetransmits !== null ||
-        (critical ? channel.maxPacketLifeTime !== null : channel.maxPacketLifeTime !== 200)) throw new TypeError('media channel reliability');
+    const expected = `raccess.media-${match[1]}.v1${this.selected.suffix}`;
+    if (channel.protocol !== expected || channel.label !== `${expected}:${match[2]}` || channel.ordered || channel.maxRetransmits !== null ||
+        (critical ? channel.maxPacketLifeTime !== null : channel.maxPacketLifeTime !== this.selected.ttlMs)) throw new TypeError('media channel reliability');
     const entry = this.entry(Number(match[2]));
     if (entry[match[1]]) throw new TypeError('media channel duplicate');
     entry[match[1]] = channel;
@@ -84,7 +86,7 @@ export class MediaPeer {
     if (this.closed || !this.hello || ready.kind !== 'ready' || ready.peer !== this.hello.peer)
       throw new TypeError('media ready peer mismatch');
     // 复用控制 codec 检查精确字段、nonce 和 flow 范围。
-    decodeMediaControl(encodeMediaControl(ready));
+    decodeMediaControl(encodeMediaControl(ready, this.profile), this.profile);
     const entry = this.entry(ready.flow);
     if (entry.ready || entry.bound) throw new TypeError('media ready replay');
     entry.ready = ready; entry.listener = listener;
@@ -111,7 +113,7 @@ export class MediaPeer {
         entry.critical?.readyState !== 'open' || entry.normal?.readyState !== 'open') return;
     if (entry.ready.peer !== this.hello.peer) { this.release(entry, new Error('media ready peer mismatch')); return; }
     try {
-      this.cap.send(encodeMediaControl({...entry.ready, kind: 'bind'}));
+      this.cap.send(encodeMediaControl({...entry.ready, kind: 'bind'}, this.profile));
       entry.bound = true;
       entry.listener.onBound();
     } catch (error) { this.release(entry, error); }

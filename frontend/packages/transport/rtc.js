@@ -1,6 +1,7 @@
 import { dataChannelMux, bindMux } from './channel.js';
 import { RemoteHTTP, validateContext } from './http.js';
 import { MediaPeer } from './media-peer.js';
+import { mediaProfile } from './media-wire.js';
 import { openMediaSocket } from './media-socket.js';
 
 export class ConnectivityError extends Error {}
@@ -14,17 +15,19 @@ export async function connectRTC({
   grant,
   getGrant,
   enableMedia = true,
+  mediaRecoveryProfile = 'legacy200',
   timeoutMs = 15000,
   signal,
 }) {
   validateContext(context);
+  mediaProfile(mediaRecoveryProfile);
   if (!configuration || !signaling || typeof signaling.onClose !== 'function' || timeoutMs <= 0)
     throw new TypeError('explicit RTC configuration and signaling required');
   const pc = new RTCPeerConnection(configuration);
-  const mediaPeer = enableMedia ? new MediaPeer(pc) : null;
+  const mediaPeer = enableMedia ? new MediaPeer(pc, {profile:mediaRecoveryProfile}) : null;
   const channel = pc.createDataChannel('raccess.data.v2', {
     ordered: true,
-    protocol: 'raccess.data.v2' + (enableMedia ? '+media1' : ''),
+    protocol: 'raccess.data.v2' + (enableMedia ? mediaPeer.selected.request : ''),
   });
   let resolve;
   let reject;
