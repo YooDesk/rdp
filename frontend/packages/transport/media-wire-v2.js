@@ -87,3 +87,81 @@ export function validateDescriptionV2(d) {
   if (!uint(d.flow,1) || !uint(d.total,1,MAX)) throw new TypeError('v2 description range');
   return d;
 }
+
+function flatControl(text) {
+  if (typeof text !== 'string' || new TextEncoder().encode(text).length > 1024)
+    throw new TypeError('media control size');
+  JSON.parse(text);
+  let at = 0;
+  const values = Object.create(null);
+  const string = /"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"/y;
+  const scalar = /(?:"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)/y;
+  const whitespace = () => { while (/\s/.test(text[at] || '') && at < text.length) at++; };
+  const take = (character) => { whitespace(); if (text[at++] !== character) throw new TypeError('media control syntax'); };
+  const token = (pattern) => {
+    whitespace(); pattern.lastIndex = at;
+    const match = pattern.exec(text);
+    if (!match) throw new TypeError('media control scalar');
+    at = pattern.lastIndex;
+    return JSON.parse(match[0]);
+  };
+  take('{');
+  whitespace();
+  while (text[at] !== '}') {
+    const key = token(string);
+    if (Object.hasOwn(values, key)) throw new TypeError('media control duplicate');
+    take(':'); values[key] = token(scalar); whitespace();
+    if (text[at] === '}') break;
+    take(',');
+  }
+  take('}'); whitespace();
+  if (at !== text.length) throw new TypeError('media control suffix');
+  return values;
+}
+
+export function decodeControlV2(text) {
+  const c = flatControl(text);
+  const keys = c.kind === 'hello' ? ['kind','v','peer','fragmentBytes','frameBytes','flows','ttlMs']
+    : c.kind === 'frame' ? ['kind','v','peer','flow','epoch','message','required','total','flags']
+    : ['kind','v','peer','flow','nonce'];
+  const nonce = n => typeof n === 'string' && /^[0-9a-f]{32}$/.test(n) && !/^0+$/.test(n);
+  if (Object.keys(c).length !== keys.length || !keys.every(k => Object.hasOwn(c,k)) || c.v !== 2 || !nonce(c.peer))
+    throw new TypeError('v2 control fields');
+  if (c.kind === 'hello') {
+    if (c.fragmentBytes !== 4096 || c.frameBytes !== MAX || c.flows !== 4 || c.ttlMs !== 200)
+      throw new TypeError('v2 control profile');
+  } else if (c.kind === 'frame') {
+    const message = decimal(c.message);
+    if (typeof c.required !== 'string' || !/^(0|[1-9][0-9]{0,19})$/.test(c.required))
+      throw new TypeError('v2 required decimal');
+    validateDescriptionV2({...c,message,required:BigInt(c.required)});
+  } else if (!['bind','ready'].includes(c.kind) || !uint(c.flow,1) || !nonce(c.nonce))
+    throw new TypeError('v2 binding');
+  return c;
+}
+export function encodeControlV2(value) {
+  const text = JSON.stringify(value);
+  decodeControlV2(text);
+  return text;
+}
+
+export function decodeWsFrameV2(bytes) {
+  if (!(bytes instanceof Uint8Array) || bytes.length < 2 || bytes[0] !== 0x82 || bytes[1] & 0x80)
+    throw new TypeError('media websocket profile');
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let header = 2, length = bytes[1];
+  if (length === 126) {
+    if (bytes.length < 4) throw new TypeError('media websocket header truncated');
+    header = 4; length = view.getUint16(2);
+    if (length < 126) throw new TypeError('media websocket noncanonical length');
+  } else if (length === 127) {
+    if (bytes.length < 10) throw new TypeError('media websocket header truncated');
+    header = 10;
+    const wide = view.getBigUint64(2);
+    if (wide < 65536n || wide > BigInt(MAX - header)) throw new TypeError('media websocket length budget');
+    length = Number(wide);
+  }
+  if (length <= 36 || header + length > MAX || bytes.length !== header + length)
+    throw new TypeError('media websocket frame boundary');
+  return decodeEnvelopeV2(bytes.subarray(header));
+}

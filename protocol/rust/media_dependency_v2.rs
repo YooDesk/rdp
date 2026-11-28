@@ -360,3 +360,168 @@ mod tests {
         .unwrap();
     }
 }
+
+fn nonce_valid(value: &str) -> bool {
+    value.len() == 32
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        && value.bytes().any(|b| b != b'0')
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", deny_unknown_fields)]
+#[allow(missing_docs)]
+pub enum Control {
+    #[serde(rename = "hello")]
+    Hello {
+        #[serde(deserialize_with = "uint")]
+        v: u32,
+        peer: String,
+        #[serde(rename = "fragmentBytes", deserialize_with = "uint")]
+        fragment_bytes: u32,
+        #[serde(rename = "frameBytes", deserialize_with = "uint")]
+        frame_bytes: u32,
+        #[serde(deserialize_with = "uint")]
+        flows: u32,
+        #[serde(rename = "ttlMs", deserialize_with = "uint")]
+        ttl_ms: u32,
+    },
+    #[serde(rename = "ready")]
+    Ready {
+        #[serde(deserialize_with = "uint")]
+        v: u32,
+        peer: String,
+        #[serde(deserialize_with = "uint")]
+        flow: u32,
+        nonce: String,
+    },
+    #[serde(rename = "bind")]
+    Bind {
+        #[serde(deserialize_with = "uint")]
+        v: u32,
+        peer: String,
+        #[serde(deserialize_with = "uint")]
+        flow: u32,
+        nonce: String,
+    },
+    #[serde(rename = "frame")]
+    Frame {
+        #[serde(deserialize_with = "uint")]
+        v: u32,
+        peer: String,
+        #[serde(deserialize_with = "uint")]
+        flow: u32,
+        #[serde(deserialize_with = "uint")]
+        epoch: u32,
+        message: String,
+        required: String,
+        #[serde(deserialize_with = "uint")]
+        total: u32,
+        #[serde(deserialize_with = "uint")]
+        flags: u32,
+    },
+}
+
+#[allow(missing_docs)]
+impl Control {
+    pub fn decode(input: &[u8]) -> Result<Self> {
+        ensure!(input.len() <= 1024, "media control size");
+        let control: Self =
+            serde_json::from_slice(input).map_err(|_| anyhow::anyhow!("media control invalid"))?;
+        match &control {
+            Self::Hello {
+                v,
+                peer,
+                fragment_bytes,
+                frame_bytes,
+                flows,
+                ttl_ms,
+            } => {
+                ensure!(
+                    *v == 2
+                        && nonce_valid(peer)
+                        && *fragment_bytes == FRAGMENT as u32
+                        && *frame_bytes == MAX_FRAME as u32
+                        && *flows == 4
+                        && *ttl_ms == 200,
+                    "media profile invalid"
+                );
+            }
+            Self::Bind {
+                v,
+                peer,
+                flow,
+                nonce,
+            }
+            | Self::Ready {
+                v,
+                peer,
+                flow,
+                nonce,
+            } => {
+                ensure!(
+                    *v == 2 && *flow != 0 && nonce_valid(peer) && nonce_valid(nonce),
+                    "media binding invalid"
+                );
+            }
+            Self::Frame {
+                v,
+                peer,
+                flow,
+                epoch,
+                message,
+                required,
+                total,
+                flags,
+            } => {
+                let id = decimal(message, false)?;
+                let parent = decimal(required, true)?;
+                ensure!(
+                    *v == 2
+                        && nonce_valid(peer)
+                        && *flow != 0
+                        && *epoch != 0
+                        && *total > 0
+                        && *total as usize <= MAX_FRAME
+                        && matches!(*flags, 0 | 1 | 3)
+                        && id != 0,
+                    "media announcement invalid"
+                );
+                Description {
+                    epoch: *epoch,
+                    message: id,
+                    required: parent,
+                    flags: *flags as u8,
+                }
+                .validate()?;
+            }
+        }
+        Ok(control)
+    }
+}
+
+#[cfg(test)]
+mod control_tests {
+    use super::*;
+    #[test]
+    fn shared_v2_control_vectors() {
+        let vectors: serde_json::Value =
+            serde_json::from_str(include_str!("../media-control-v2-vectors.json")).unwrap();
+        for row in vectors["control"].as_array().unwrap() {
+            let parsed = Control::decode(row["text"].as_str().unwrap().as_bytes());
+            assert_eq!(
+                parsed.is_ok(),
+                row["valid"].as_bool().unwrap(),
+                "{}",
+                row["name"]
+            );
+            if let Ok(control) = parsed {
+                assert_eq!(
+                    Control::decode(&serde_json::to_vec(&control).unwrap()).unwrap(),
+                    control
+                );
+            }
+        }
+    }
+}
