@@ -81,3 +81,9 @@ export function decodeDropReceiptV2(text) {
   let previous=0n;for(const id of values.messages){const n=decimal(id);if(n<=previous)throw new TypeError('v2 receipt order');previous=n;}
   return values;
 }
+
+export function validateDescriptionV2(d) {
+  description(d);
+  if (!uint(d.flow,1) || !uint(d.total,1,MAX)) throw new TypeError('v2 description range');
+  return d;
+}
