@@ -1,9 +1,15 @@
+import { mediaProfile } from './media-profile.js';
+import { viewerDefaults } from './viewer-defaults.js';
 import { connectPreferredControl } from './preferred-control.js';
 import { NegotiationInterrupted, negotiateSession } from './negotiation.js';
 import { releaseSession } from './release.js';
 import { maintainSessionLease } from './lease.js';
 import { signalSubprotocols } from './protocols.js';
 import { installShim } from './shim.js';
+import { SignalControl } from './signaling.js';
+import { connectResumableSession } from './resume-session.js';
+import { ConnectivityError } from './rtc.js';
+import { describeTransport } from './status.js';
 
 export async function attachViewer(productID) {
   let owner = window;
@@ -96,10 +102,11 @@ async function connectDeskEntry(productID) {
 export async function connectViewer(productID, recovery) {
   if (!/^[a-z][a-z0-9-]{0,31}$/.test(productID)) throw new TypeError('invalid product');
   const origin = location.origin;
-  const requestedTransport = new URLSearchParams(location.search).get('transport');
-  const requestedPath =
-    requestedTransport === 'wss' ? 'websocket' : requestedTransport || undefined;
-  if (requestedPath !== undefined && !['stun', 'turn', 'websocket'].includes(requestedPath))
+  const {carrierLanes, mediaRecoveryProfile, requestedPath} = viewerDefaults(productID, location.search);
+  const selectedMediaProfile = mediaProfile(mediaRecoveryProfile);
+  if (carrierLanes && ((requestedPath !== undefined && !['stun','turn'].includes(requestedPath)) || selectedMediaProfile.version !== 2))
+    throw new TypeError('carrier lanes require RTC and dependency2');
+  if (requestedPath !== undefined && !['stun', 'turn', 'websocket', 'resume'].includes(requestedPath))
     throw new TypeError('invalid viewer transport');
   const nativeFetch = recovery?.nativeFetch ?? globalThis.fetch.bind(globalThis);
   const NativeWebSocket = recovery?.NativeWebSocket ?? globalThis.WebSocket;
@@ -126,6 +133,7 @@ export async function connectViewer(productID, recovery) {
     'X-YooDesk-Viewer-Page': bootstrap.page_id,
   };
   let authorized, context, common;
+  const probeEvents = [];
   const deskScope = () => ({
     deviceID: authorized.device_id, capability: authorized.capability,
     targetID: authorized.target_id, path: requestedPath, nativeFetch, NativeWebSocket,
@@ -144,6 +152,7 @@ export async function connectViewer(productID, recovery) {
     }
     if (closed) return;
     closed = true;
+    removeEventListener('pagehide', leaving);
     clearInterval(pageTimer);
     abort.abort(new DOMException('Viewer closed', 'AbortError'));
     if (link) await link.close();
@@ -232,7 +241,8 @@ export async function connectViewer(productID, recovery) {
       targetID: authorized.target_id,
     };
     common = { origin, productID, csrfToken, fetchImpl: nativeFetch };
-    link = await connectPreferredControl({
+    const selection = {
+      carrierLanes,
       requestedPath,
       context,
       policy: created.policy,
@@ -245,12 +255,14 @@ export async function connectViewer(productID, recovery) {
           ...common,
           session: authorized,
           path,
+          carrierLanes: carrierLanes && path !== 'websocket',
           requestID: crypto.randomUUID(),
           signal: budget.signal,
           timeoutMs: budget.remaining(),
         });
         const owned = authorized;
         return {
+          carrierMode: carrierLanes && path !== 'websocket',
           session: owned,
           connectionGeneration: owned.connection_generation,
           grant: owned.grant,
@@ -260,6 +272,10 @@ export async function connectViewer(productID, recovery) {
           },
           context: { ...context, generation: owned.negotiation_generation },
           configuration: { iceServers: [], iceTransportPolicy: 'all' },
+          mediaRecoveryProfile,
+          ...(carrierLanes ? {onDiagnostic(row) {
+            if (row.phase === 'lane-failure') globalThis.dispatchEvent(new CustomEvent('raccess-lane-failure',{detail:row}));
+          }} : {}),
           url: owned.relay_url,
           deviceBind: { type: 'device.bind', token: owned.grant },
           async dispose({ retrying = false } = {}) {
@@ -275,7 +291,7 @@ export async function connectViewer(productID, recovery) {
         return new Promise((resolve, reject) => {
           const socket = new NativeWebSocket(
             approved.session.signal_url,
-            signalSubprotocols(approved.session.negotiation_generation),
+            signalSubprotocols(approved.session.negotiation_generation, {carrierLanes: approved.carrierMode}),
           );
           const timer = setTimeout(() => fail(), budget.remaining());
           const cleanup = () => {
@@ -300,22 +316,122 @@ export async function connectViewer(productID, recovery) {
           if (budget.signal.aborted) fail();
         });
       },
-    });
+    };
+    if (requestedPath === 'resume') {
+      if (created.policy.allowWSS !== true) throw new Error('viewer WSS policy denied');
+      const budget = {
+        signal: selection.signal,
+        remaining: () => Math.max(1, Math.ceil(selectionDeadline - performance.now())),
+      };
+      const approved = await selection.prepare('resume', budget);
+      let control;
+      let socket;
+      try {
+        socket = await selection.openSignal(approved, budget);
+        control = new SignalControl(socket, {
+          connectionGeneration: approved.connectionGeneration,
+          sessionID: approved.context.sessionID,
+          negotiationGeneration: approved.context.generation,
+        });
+        maintain(control, approved.session);
+        const options = { signal: budget.signal, timeoutMs: budget.remaining() };
+        await control.requestRelay(options);
+        const resumed = await connectResumableSession({
+          context: approved.context,
+          grant: authorized.grant,
+          signal: abort.signal,
+          policy: created.policy,
+          onProbeError(error) {
+            probeEvents.push({ at: new Date().toISOString(), event: 'ice_probe_failed', error: error.name });
+            if (probeEvents.length > 20) probeEvents.shift();
+          },
+          async prepareCarrier(path, { signal }) {
+            if (path === 'websocket') return {
+              url: approved.url,
+              deviceBind: { ...approved.deviceBind, token: authorized.grant },
+            };
+            const ice = await control.requestCarrierICE(path, { signal, timeoutMs: 23000 });
+            if (!ice) throw new ConnectivityError('candidate ICE unavailable');
+            const turn = path === 'turn';
+            if (ice.ice_transport_policy !== (turn ? 'relay' : 'all') || ice.ice_servers.some((server) => {
+              const relay = server.urls.every((url) => /^turns?:/.test(url));
+              const direct = server.urls.every((url) => /^stuns?:/.test(url));
+              return !server.urls.length || (relay ? path === 'stun' || !server.username || !server.credential
+                : turn || !direct || server.username || server.credential);
+            }))
+              throw new Error('unauthorized candidate ICE configuration');
+            const turnExpiries = ice.ice_servers.filter((server) => server.username)
+              .map((server) => Date.parse(server.credential_expires_at));
+            return {
+              turnCredentialExpiresAt: Math.min(...turnExpiries),
+              mediaRecoveryProfile,
+              configuration: { iceTransportPolicy: ice.ice_transport_policy,
+                iceServers: ice.ice_servers.map(({ urls, username, credential }) => ({ urls, ...(username ? { username, credential } : {}) })) },
+              signaling: {
+                onClose: (listener) => control.onClose(listener),
+                onCandidate: (listener) => control.onCandidate(listener),
+                sendCandidate: (candidate) => control.sendCandidate(candidate),
+                exchangeOffer: (offer) => control.exchangeOffer(offer, { signal }),
+              },
+            };
+          },
+        });
+        link = {
+          ...resumed,
+          get path() { return resumed.path; },
+          get mediaAvailable() { return resumed.mediaAvailable; },
+          signalControl: control,
+          async close() {
+            resumed.close();
+            try { await approved.dispose(); } finally { control.close(); }
+          },
+        };
+        control.onClose(() => { void failed(); });
+      } catch (error) {
+        socket?.close();
+        await approved.dispose().catch(() => {});
+        throw error;
+      }
+    } else {
+      link = await connectPreferredControl(selection);
+    }
     if (closed) {
       await link.close();
       throw abort.signal.reason;
     }
+    Object.defineProperty(link, 'mediaVersion', {value:selectedMediaProfile.version});
     maintain(link.signalControl, authorized);
-    const pair = await link.selectedPair();
+    // Keep a non-secret device selector in the navigation entry. Reload must create
+    // a fresh resource authorization instead of racing the old generation's release.
+    if (window.parent === window && location.pathname.endsWith('/desk/')) {
+      const entry = new URL(location.href);
+      entry.searchParams.set('device_id', authorized.device_id);
+      history.replaceState(history.state, '', entry.pathname + entry.search + entry.hash);
+    }
+
+    let pairPath = link.path;
+    let pair = await link.selectedPair();
     const state = Object.freeze({
-      path: link.path,
-      pair,
-      attempts: link.attempts.map((x) => ({ ...x })),
+      get path() { return link.path; },
+      get pair() { return pairPath === link.path ? pair : null; },
+      get attempts() { return link.attempts.map((x) => ({ ...x })); },
     });
     return {
       productID,
       origin,
       state,
+      async getTransportState() {
+        if (closed) throw new Error('viewer transport closed');
+        const path = link.path;
+        const currentPair = await link.selectedPair();
+        if (closed || path !== link.path) return null;
+        pair = currentPair;
+        pairPath = path;
+        return { path, pair: currentPair, channel: describeTransport(path, currentPair),
+          ...(link.selectedPairs ? {lanes:await link.selectedPairs()} : {}),
+          attempts: state.attempts, probeEvents: probeEvents.map((event) => ({ ...event })) };
+      },
+      ...(requestedPath === 'resume' ? { switchTransport: link.switchTo } : {}),
       // Only the top-level Desk owns this grant. Re-enter the normal device
       // launch route after a connector restart; never reuse the old grant.
       async reconnect(signal) {
@@ -345,13 +461,14 @@ export async function connectViewer(productID, recovery) {
           throw new Error('viewer scope changed');
         if (removers.has(frame)) return;
         const remove = installShim(link, { global: frame });
-        removers.set(frame, remove);
         frame.document.documentElement.dataset.transportPath = state.path;
         frame.document.documentElement.dataset.transportState = 'connected';
         const detach = () => {
+          frame.removeEventListener('pagehide', detach);
           remove();
           removers.delete(frame);
         };
+        removers.set(frame, detach);
         frame.addEventListener('pagehide', detach, { once: true });
       },
       close,

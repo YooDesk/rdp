@@ -23,9 +23,12 @@ export class SignalControl {
   #ice;
   #iceIdentity;
   #iceWaiters = new Set();
+  #carrierLanes;
+  #laneFeatures;
+  #laneWaiters = new Set();
 
-  constructor(socket, { connectionGeneration, sessionID, negotiationGeneration }) {
-    if (socket?.protocol !== 'raccess.signal.v2' || socket.readyState !== 1)
+  constructor(socket, { connectionGeneration, sessionID, negotiationGeneration, carrierLanes = false }) {
+    if (socket?.protocol !== (carrierLanes ? 'raccess.signal.carrier-lanes.v1' : 'raccess.signal.v2') || socket.readyState !== 1)
       throw new TypeError('open v2 signaling WebSocket required');
     if (
       !/^[1-9][0-9]{0,19}$/.test(connectionGeneration) ||
@@ -36,6 +39,7 @@ export class SignalControl {
     )
       throw new TypeError('explicit signaling identity and generations required');
     this.#socket = socket;
+    this.#carrierLanes = carrierLanes;
     this.#binding = { connectionGeneration, sessionID, negotiationGeneration };
     this.#receive = (event) => {
       try {
@@ -60,6 +64,7 @@ export class SignalControl {
     for (const pending of [...this.#pending.values()]) pending.finish(error);
     for (const pending of [...this.#leaseWaiters]) pending.finish(error);
     for (const pending of [...this.#iceWaiters]) pending.finish(error);
+    for (const finish of [...this.#laneWaiters]) finish(error);
     this.#listeners.clear();
     this.#candidates.length = 0;
     this.#ice = undefined;
@@ -72,7 +77,7 @@ export class SignalControl {
 
   #message(text) {
     const message = decodeControl(text);
-    checkControlDirection(message, 'gateway');
+    if (!(this.#carrierLanes && message.type === 'session_accept')) checkControlDirection(message, 'gateway');
     const negotiated = ['answer', 'ice_candidate', 'relay_ready', 'ice_config_update'].includes(
       message.type,
     );
@@ -80,6 +85,13 @@ export class SignalControl {
       ...this.#binding,
       negotiationGeneration: negotiated ? this.#binding.negotiationGeneration : undefined,
     });
+    if (this.#carrierLanes && message.type === 'session_accept') {
+      if (this.#laneFeatures || !message.payload.features.includes('carrier-lanes.v1'))
+        throw new TypeError('carrier capability confirmation invalid');
+      this.#laneFeatures = Object.freeze([...message.payload.features]);
+      for (const finish of [...this.#laneWaiters]) finish();
+      return;
+    }
     if (message.type === 'ice_config_update') {
       const ice = message.payload.ice_config;
       if (Date.parse(ice.expires_at) <= Date.now())
@@ -266,6 +278,24 @@ export class SignalControl {
 
   get lease() {
     return this.#lease;
+  }
+
+  waitForLaneFeatures({signal, timeoutMs = 10000} = {}) {
+    if (this.#closed) return Promise.reject(this.#closed);
+    if (signal?.aborted) return Promise.reject(signal.reason);
+    if (!this.#carrierLanes || !Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > 60000 || this.#laneWaiters.size >= 8)
+      return Promise.reject(new TypeError('bounded carrier capability wait required'));
+    if (this.#laneFeatures) return Promise.resolve(this.#laneFeatures);
+    return new Promise((resolve,reject) => {
+      const finish = error => {
+        if (!this.#laneWaiters.delete(finish)) return;
+        clearTimeout(timer);signal?.removeEventListener('abort',abort);
+        if (error) reject(error);else resolve(this.#laneFeatures);
+      };
+      const abort = () => finish(signal.reason ?? new Error('carrier capability wait aborted'));
+      const timer = setTimeout(() => finish(new Error('carrier capability deadline exceeded')),timeoutMs);
+      this.#laneWaiters.add(finish);signal?.addEventListener('abort',abort,{once:true});
+    });
   }
 
   // 只返回当前已认证信令代次的浏览器快照；等待不复用上一代凭据。

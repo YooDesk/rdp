@@ -1,13 +1,17 @@
 import {MediaMemory} from './media-receiver.js';
 import {decodeFragmentV2, validateDescriptionV2} from './media-wire-v2.js';
 const MAX_MESSAGES = 64, MAX_RANGES = 256;
+// Allow the reliable transport's 200/400/800ms recovery sequence before
+// replacing a required reference chain. Disposable frames retain their TTL.
+export const REQUIRED_RECOVERY_MS = 1600;
 
 export class MediaReceiverV2 {
-  constructor({flow, onMessage, onGap, onDrop, memory = new MediaMemory(), now = () => performance.now(), waitMs = () => 300}) {
+  constructor({flow, onMessage, onGap, onDrop, onRequiredProgress, memory = new MediaMemory(), now = () => performance.now(), waitMs = () => 300}) {
     if (!Number.isInteger(flow) || flow < 1 || flow > 0xffffffff || typeof onMessage !== 'function' || typeof onGap !== 'function' || typeof onDrop !== 'function')
       throw new TypeError('media receiver binding');
-    Object.assign(this, {flow, onMessage, onGap, onDrop, memory, now, waitMs});
-    this.epoch = 0; this.required = 0n; this.draining = false;
+    if (onRequiredProgress !== undefined && typeof onRequiredProgress !== 'function') throw new TypeError('media progress callback');
+    Object.assign(this, {flow, onMessage, onGap, onDrop, onRequiredProgress, memory, now, waitMs});
+    this.epoch = 0; this.required = 0n; this.draining = false; this.decodedEpoch = 0;
     this.next = null;
     this.reset = null;
     this.frames = new Map();
@@ -17,6 +21,8 @@ export class MediaReceiverV2 {
     this.pendingGap = false;
     this.missingSince = null;
     this.epochSince = 0;
+    this.minimumEpoch = 0;
+    this.progressing = false;
   }
 
   clear() {
@@ -25,6 +31,20 @@ export class MediaReceiverV2 {
   }
 
   close() { this.closed = true; this.clear(); }
+
+  fence(beforeEpoch) {
+    if (!Number.isInteger(beforeEpoch) || beforeEpoch <= this.epoch || beforeEpoch < this.minimumEpoch || beforeEpoch > 0xffffffff)
+      throw new TypeError('media reset fence epoch');
+    this.minimumEpoch = beforeEpoch;
+    this.clear(); this.paused = true; this.notified = true;
+    this.pendingGap = false; this.missingSince = null;
+  }
+
+  decoded(epoch) {
+    if (epoch !== this.epoch || !this.required || this.paused || this.closed) return false;
+    this.decodedEpoch = epoch;
+    return true;
+  }
 
   gap(reason) {
     this.clear(); this.paused = true; this.pendingGap = false; this.missingSince = null;
@@ -59,12 +79,12 @@ export class MediaReceiverV2 {
 
   accept(packet, critical, metadataOnly = false) {
     if (this.closed) return;
-    if (this.draining || this.receipting) throw new TypeError('v2 receiver reentry');
+    if (this.draining || this.receipting || this.progressing) throw new TypeError('v2 receiver reentry');
     if (packet.flow !== this.flow || Boolean(packet.flags & 1) !== critical) throw new TypeError('media channel scope');
-    if (packet.epoch < this.epoch) return;
+    if (packet.epoch < this.epoch || packet.epoch < this.minimumEpoch) return;
     const time = this.now();
     if (packet.epoch > this.epoch) {
-      this.clear(); this.required = 0n; this.epoch = packet.epoch; this.epochSince = time;
+      this.clear(); this.required = 0n; this.epoch = packet.epoch; this.epochSince = time; this.decodedEpoch = 0;
       this.next = null; this.reset = null; this.paused = false; this.notified = false;
       this.pendingGap = false; this.missingSince = null;
     }
@@ -118,6 +138,12 @@ export class MediaReceiverV2 {
     frame.covered += progress;
     if (progress) frame.last = time; // 重复片不延长停顿期限。
     frame.complete = frame.covered === frame.total;
+    if (progress && (frame.flags & 1) && this.onRequiredProgress) {
+      this.progressing = true;
+      try { this.onRequiredProgress(packet.epoch); }
+      finally { this.progressing = false; }
+      if (this.closed) return;
+    }
     this.drain(time);
   }
 
@@ -145,7 +171,7 @@ export class MediaReceiverV2 {
   }
 
   drain(time) {
-    if (this.next === null || this.paused || this.draining) return;
+    if (this.next === null || this.paused || this.draining || this.progressing) return;
     this.draining = true;
     try {
       while (!this.closed && !this.paused) {
@@ -171,11 +197,11 @@ export class MediaReceiverV2 {
   }
 
   tick() {
-    if (this.closed || this.paused || this.draining || this.receipting) return;
+    if (this.closed || this.paused || this.draining || this.receipting || this.progressing) return;
     const time = this.now(), wait = Math.min(800, Math.max(60, this.waitMs()));
     if (this.next === null) {
       // Epoch starts are reliable; leave room for SCTP timeout recovery.
-      if (this.frames.size && time - this.epochSince >= Math.max(wait, 800)) this.gap('missing-reset');
+      if (this.frames.size && time - this.epochSince >= Math.max(wait, REQUIRED_RECOVERY_MS)) this.gap('missing-reset');
       return;
     }
     const frame = this.frames.get(this.next);
@@ -184,8 +210,11 @@ export class MediaReceiverV2 {
       catch (error) { this.close(); throw error; }
       return;
     }
-    const deadline = Math.max(wait, 800);
-    if ((frame && time - frame.last >= deadline) || (!frame && this.missingSince !== null && time - this.missingSince >= 800)) this.gap('stalled');
+    // Required frames use reliable SCTP: actual decode readiness does not prove
+    // that a later retransmission can finish inside the disposable-frame TTL.
+    // Preserve transport recovery headroom for every required dependency.
+    const deadline = Math.max(wait, REQUIRED_RECOVERY_MS);
+    if ((frame && time - frame.last >= deadline) || (!frame && this.missingSince !== null && time - this.missingSince >= deadline)) this.gap('stalled');
   }
 }
 

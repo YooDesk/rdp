@@ -119,6 +119,15 @@ function flatControl(text) {
   return values;
 }
 
+export const RESET_FENCE_PROTOCOL = 'raccess.media-reset-fence.v1';
+export function decodeResetFenceV1(text) {
+  const c = flatControl(text), keys = ['type','v','fence','media_epoch'];
+  if (Object.keys(c).length !== keys.length || !keys.every(k => Object.hasOwn(c,k)) ||
+      c.type !== 'video_reset_fence' || c.v !== 1 || !uint(c.fence,1) || !uint(c.media_epoch,1))
+    throw new TypeError('media reset fence fields');
+  return c;
+}
+
 export function decodeControlV2(text) {
   const c = flatControl(text);
   const keys = c.kind === 'hello' ? ['kind','v','peer','fragmentBytes','frameBytes','flows','ttlMs']

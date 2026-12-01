@@ -30,6 +30,18 @@
   "oneOf": [
     {
       "type": "object",
+      "required": ["action", "video_codecs"],
+      "additionalProperties": false,
+      "properties": {
+        "action": {"const": "video.codecs"},
+        "video_codecs": {
+          "type": "array", "minItems": 1, "maxItems": 3, "uniqueItems": true,
+          "items": {"enum": ["h264", "hevc", "av1"]}
+        }
+      }
+    },
+    {
+      "type": "object",
       "required": ["action"],
       "additionalProperties": false,
       "properties": {

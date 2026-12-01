@@ -1,0 +1,312 @@
+{
+  "bindings": [
+    {
+      "name": "interactive-bind",
+      "text": "{\"protocol\":\"raccess.carrier-lanes.v1\",\"kind\":\"bind\",\"role\":\"interactive\",\"generation\":\"1\"}",
+      "valid": true,
+      "schemaValid": true
+    },
+    {
+      "name": "interactive-bound",
+      "text": "{\"protocol\":\"raccess.carrier-lanes.v1\",\"kind\":\"bound\",\"role\":\"interactive\",\"generation\":\"1\"}",
+      "valid": true,
+      "schemaValid": true
+    },
+    {
+      "name": "bulk-bind",
+      "text": "{\"protocol\":\"raccess.carrier-lanes.v1\",\"kind\":\"bind\",\"role\":\"bulk\",\"generation\":\"1\"}",
+      "valid": true,
+      "schemaValid": true
+    },
+    {
+      "name": "bulk-bound",
+      "text": "{\"protocol\":\"raccess.carrier-lanes.v1\",\"kind\":\"bound\",\"role\":\"bulk\",\"generation\":\"1\"}",
+      "valid": true,
+      "schemaValid": true
+    },
+    {
+      "name": "media-bind",
+      "text": "{\"protocol\":\"raccess.carrier-lanes.v1\",\"kind\":\"bind\",\"role\":\"media\",\"generation\":\"1\"}",
+      "valid": true,
+      "schemaValid": true
+    },
+    {
+      "name": "media-bound",
+      "text": "{\"protocol\":\"raccess.carrier-lanes.v1\",\"kind\":\"bound\",\"role\":\"media\",\"generation\":\"1\"}",
+      "valid": true,
+      "schemaValid": true
+    },
+    {
+      "name": "maximum-generation",
+      "text": "{\"protocol\":\"raccess.carrier-lanes.v1\",\"kind\":\"bind\",\"role\":\"media\",\"generation\":\"18446744073709551615\"}",
+      "valid": true,
+      "schemaValid": true
+    },
+    {
+      "name": "wrong-protocol",
+      "text": "{\"protocol\":\"raccess.carrier-lanes.v2\",\"kind\":\"bind\",\"role\":\"media\",\"generation\":\"1\"}",
+      "valid": false,
+      "schemaValid": false
+    },
+    {
+      "name": "unknown-kind",
+      "text": "{\"protocol\":\"raccess.carrier-lanes.v1\",\"kind\":\"close\",\"role\":\"media\",\"generation\":\"1\"}",
+      "valid": false,
+      "schemaValid": false
+    },
+    {
+      "name": "unknown-role",
+      "text": "{\"protocol\":\"raccess.carrier-lanes.v1\",\"kind\":\"bind\",\"role\":\"control\",\"generation\":\"1\"}",
+      "valid": false,
+      "schemaValid": false
+    },
+    {
+      "name": "zero",
+      "text": "{\"protocol\":\"raccess.carrier-lanes.v1\",\"kind\":\"bind\",\"role\":\"media\",\"generation\":\"0\"}",
+      "valid": false,
+      "schemaValid": false
+    },
+    {
+      "name": "leading-zero",
+      "text": "{\"protocol\":\"raccess.carrier-lanes.v1\",\"kind\":\"bind\",\"role\":\"media\",\"generation\":\"01\"}",
+      "valid": false,
+      "schemaValid": false
+    },
+    {
+      "name": "overflow",
+      "text": "{\"protocol\":\"raccess.carrier-lanes.v1\",\"kind\":\"bind\",\"role\":\"media\",\"generation\":\"18446744073709551616\"}",
+      "valid": false,
+      "schemaValid": false
+    },
+    {
+      "name": "negative",
+      "text": "{\"protocol\":\"raccess.carrier-lanes.v1\",\"kind\":\"bind\",\"role\":\"media\",\"generation\":\"-1\"}",
+      "valid": false,
+      "schemaValid": false
+    },
+    {
+      "name": "positive-sign",
+      "text": "{\"protocol\":\"raccess.carrier-lanes.v1\",\"kind\":\"bind\",\"role\":\"media\",\"generation\":\"+1\"}",
+      "valid": false,
+      "schemaValid": false
+    },
+    {
+      "name": "numeric-generation",
+      "text": "{\"protocol\":\"raccess.carrier-lanes.v1\",\"kind\":\"bind\",\"role\":\"media\",\"generation\":1}",
+      "valid": false,
+      "schemaValid": false
+    },
+    {
+      "name": "null-generation",
+      "text": "{\"protocol\":\"raccess.carrier-lanes.v1\",\"kind\":\"bind\",\"role\":\"media\",\"generation\":null}",
+      "valid": false,
+      "schemaValid": false
+    },
+    {
+      "name": "exponent-generation",
+      "text": "{\"protocol\":\"raccess.carrier-lanes.v1\",\"kind\":\"bind\",\"role\":\"media\",\"generation\":\"1e2\"}",
+      "valid": false,
+      "schemaValid": false
+    },
+    {
+      "name": "space-generation",
+      "text": "{\"protocol\":\"raccess.carrier-lanes.v1\",\"kind\":\"bind\",\"role\":\"media\",\"generation\":\"1 \"}",
+      "valid": false,
+      "schemaValid": false
+    },
+    {
+      "name": "unicode-generation",
+      "text": "{\"protocol\":\"raccess.carrier-lanes.v1\",\"kind\":\"bind\",\"role\":\"media\",\"generation\":\"١\"}",
+      "valid": false,
+      "schemaValid": false
+    },
+    {
+      "name": "nested-role",
+      "text": "{\"protocol\":\"raccess.carrier-lanes.v1\",\"kind\":\"bind\",\"role\":{\"role\":\"media\"},\"generation\":\"1\"}",
+      "valid": false,
+      "schemaValid": false
+    },
+    {
+      "name": "missing-role",
+      "text": "{\"protocol\":\"raccess.carrier-lanes.v1\",\"kind\":\"bind\",\"generation\":\"1\"}",
+      "valid": false,
+      "schemaValid": false
+    },
+    {
+      "name": "unknown-authority-fields",
+      "text": "{\"protocol\":\"raccess.carrier-lanes.v1\",\"kind\":\"bind\",\"role\":\"media\",\"generation\":\"1\",\"session_id\":\"not-a-grant\"}",
+      "valid": false,
+      "schemaValid": false
+    },
+    {
+      "name": "duplicate-role",
+      "text": "{\"protocol\":\"raccess.carrier-lanes.v1\",\"kind\":\"bind\",\"role\":\"bulk\",\"role\":\"media\",\"generation\":\"1\"}",
+      "valid": false,
+      "schemaValid": true
+    },
+    {
+      "name": "escaped-duplicate-role",
+      "text": "{\"protocol\":\"raccess.carrier-lanes.v1\",\"kind\":\"bind\",\"role\":\"bulk\",\"r\\u006fle\":\"media\",\"generation\":\"1\"}",
+      "valid": false,
+      "schemaValid": true
+    },
+    {
+      "name": "wire-byte-limit",
+      "text": "                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 {\"protocol\":\"raccess.carrier-lanes.v1\",\"kind\":\"bind\",\"role\":\"media\",\"generation\":\"1\"}",
+      "valid": false,
+      "schemaValid": true
+    },
+    {
+      "name": "trailing-json",
+      "text": "{\"protocol\":\"raccess.carrier-lanes.v1\",\"kind\":\"bind\",\"role\":\"media\",\"generation\":\"1\"}{}",
+      "valid": false,
+      "schemaValid": null
+    },
+    {
+      "name": "comment",
+      "text": "/*x*/{\"protocol\":\"raccess.carrier-lanes.v1\",\"kind\":\"bind\",\"role\":\"media\",\"generation\":\"1\"}",
+      "valid": false,
+      "schemaValid": null
+    }
+  ],
+  "channels": [
+    {
+      "name": "interactive-channel",
+      "role": "interactive",
+      "channel": {
+        "label": "raccess.carrier-lanes.v1:interactive",
+        "protocol": "raccess.carrier-lanes.v1",
+        "ordered": true,
+        "maxPacketLifeTime": null,
+        "maxRetransmits": null
+      },
+      "valid": true
+    },
+    {
+      "name": "bulk-channel",
+      "role": "bulk",
+      "channel": {
+        "label": "raccess.carrier-lanes.v1:bulk",
+        "protocol": "raccess.carrier-lanes.v1",
+        "ordered": true,
+        "maxPacketLifeTime": null,
+        "maxRetransmits": null
+      },
+      "valid": true
+    },
+    {
+      "name": "media-channel",
+      "role": "media",
+      "channel": {
+        "label": "raccess.carrier-lanes.v1:media",
+        "protocol": "raccess.carrier-lanes.v1",
+        "ordered": true,
+        "maxPacketLifeTime": null,
+        "maxRetransmits": null
+      },
+      "valid": true
+    },
+    {
+      "name": "wrong-label",
+      "role": "media",
+      "channel": {
+        "label": "raccess.carrier-lanes.v1:interactive",
+        "protocol": "raccess.carrier-lanes.v1",
+        "ordered": true,
+        "maxPacketLifeTime": null,
+        "maxRetransmits": null
+      },
+      "valid": false
+    },
+    {
+      "name": "wrong-protocol",
+      "role": "media",
+      "channel": {
+        "label": "raccess.carrier-lanes.v1:media",
+        "protocol": "raccess.carrier-lanes.v2",
+        "ordered": true,
+        "maxPacketLifeTime": null,
+        "maxRetransmits": null
+      },
+      "valid": false
+    },
+    {
+      "name": "unordered",
+      "role": "media",
+      "channel": {
+        "label": "raccess.carrier-lanes.v1:media",
+        "protocol": "raccess.carrier-lanes.v1",
+        "ordered": false,
+        "maxPacketLifeTime": null,
+        "maxRetransmits": null
+      },
+      "valid": false
+    },
+    {
+      "name": "timed",
+      "role": "media",
+      "channel": {
+        "label": "raccess.carrier-lanes.v1:media",
+        "protocol": "raccess.carrier-lanes.v1",
+        "ordered": true,
+        "maxPacketLifeTime": 200,
+        "maxRetransmits": null
+      },
+      "valid": false
+    },
+    {
+      "name": "retry-limited",
+      "role": "media",
+      "channel": {
+        "label": "raccess.carrier-lanes.v1:media",
+        "protocol": "raccess.carrier-lanes.v1",
+        "ordered": true,
+        "maxPacketLifeTime": null,
+        "maxRetransmits": 0
+      },
+      "valid": false
+    }
+  ],
+  "matches": [
+    {
+      "name": "matching-bind",
+      "kind": "bind",
+      "role": "media",
+      "generation": "2",
+      "expectedKind": "bind",
+      "expectedRole": "media",
+      "expectedGeneration": "2",
+      "valid": true
+    },
+    {
+      "name": "wrong-kind",
+      "kind": "bind",
+      "role": "media",
+      "generation": "2",
+      "expectedKind": "bound",
+      "expectedRole": "media",
+      "expectedGeneration": "2",
+      "valid": false
+    },
+    {
+      "name": "wrong-role",
+      "kind": "bind",
+      "role": "media",
+      "generation": "2",
+      "expectedKind": "bind",
+      "expectedRole": "bulk",
+      "expectedGeneration": "2",
+      "valid": false
+    },
+    {
+      "name": "stale-generation",
+      "kind": "bound",
+      "role": "media",
+      "generation": "2",
+      "expectedKind": "bound",
+      "expectedRole": "media",
+      "expectedGeneration": "3",
+      "valid": false
+    }
+  ]
+}

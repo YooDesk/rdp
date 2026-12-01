@@ -6,21 +6,74 @@ export function dataChannelMux(channel, closeTransport) {
   if (channel.readyState !== 'open') throw new TypeError('DataChannel is not open');
   channel.binaryType = 'arraybuffer';
   channel.bufferedAmountLowThreshold = 32768;
+  // A byte-stream mux does not depend on DataChannel message boundaries. Keep
+  // adjacent small writes together without constructing a large SCTP message.
+  const smallBatchLimit = 1024;
+  let pending = [],
+    pendingBytes = 0,
+    scheduled = false,
+    ended = false;
+  const sendTask = new MessageChannel();
+  const flushPending = () => {
+    if (!pendingBytes || ended) return;
+    if (channel.readyState !== 'open') {
+      mux._close();
+      return;
+    }
+    const bytes = new Uint8Array(pendingBytes);
+    let offset = 0;
+    for (const part of pending) {
+      bytes.set(part, offset);
+      offset += part.length;
+    }
+    pending = [];
+    pendingBytes = 0;
+    try {
+      channel.send(bytes);
+    } catch (error) {
+      mux._close();
+      throw error;
+    }
+  };
+  sendTask.port1.onmessage = () => {
+    scheduled = false;
+    try {
+      flushPending();
+    } catch {
+      /* Closing the mux propagates failure to every pending stream. */
+    }
+  };
+  const scheduleFlush = () => {
+    if (!scheduled) {
+      scheduled = true;
+      sendTask.port2.postMessage(0);
+    }
+  };
   const mux = new YamuxConnection(
     (frame) => {
       if (channel.readyState !== 'open') return false;
       const control = frame.length === 12 || frame[1] !== 0;
       const limit = 65536 + (control ? 16384 : 0);
-      if (channel.bufferedAmount + frame.length > limit) return false;
+      if (channel.bufferedAmount + pendingBytes + frame.length > limit) return false;
       try {
-        channel.send(frame);
+        if (frame.length > smallBatchLimit) {
+          flushPending();
+          if (ended) return false;
+          channel.send(frame);
+        } else {
+          if (pendingBytes + frame.length > smallBatchLimit) flushPending();
+          if (ended) return false;
+          pending.push(frame.slice());
+          pendingBytes += frame.length;
+          scheduleFlush();
+        }
         return true;
       } catch (error) {
         mux._close();
         throw error;
       }
     },
-    { maxFrameBody: DC_MAX_FRAME_BODY, autoConsume: false, maxStreams: 256, maxSendQueue: 262144 },
+    { maxFrameBody: DC_MAX_FRAME_BODY, autoConsume: false, maxStreams: 256, maxSendQueue: 262144, acknowledgedUploads: true },
   );
   const receive = (event) => {
     if (!(event.data instanceof ArrayBuffer) || event.data.byteLength > 16384) {
@@ -36,6 +89,11 @@ export function dataChannelMux(channel, closeTransport) {
   channel.addEventListener('close', closed);
   channel.addEventListener('error', closed);
   mux.onClose = () => {
+    ended = true;
+    pending = [];
+    pendingBytes = 0;
+    sendTask.port1.close();
+    sendTask.port2.close();
     channel.removeEventListener('message', receive);
     channel.removeEventListener('bufferedamountlow', writable);
     channel.removeEventListener('close', closed);

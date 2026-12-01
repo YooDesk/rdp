@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "vectors": [
+    {"valid":true,"text":"{\"type\":\"video_reset_fence\",\"v\":1,\"fence\":1,\"media_epoch\":2}"},
+    {"valid":true,"text":"{\"type\":\"video_reset_fence\",\"v\":1,\"fence\":4294967295,\"media_epoch\":4294967295}"},
+    {"valid":false,"text":"{\"type\":\"video_reset_fence\",\"v\":2,\"fence\":1,\"media_epoch\":2}"},
+    {"valid":false,"text":"{\"type\":\"video_reset_fence\",\"v\":1,\"fence\":0,\"media_epoch\":2}"},
+    {"valid":false,"text":"{\"type\":\"video_reset_fence\",\"v\":1,\"fence\":1,\"media_epoch\":0}"},
+    {"valid":false,"text":"{\"type\":\"video_reset_fence\",\"v\":1,\"fence\":4294967296,\"media_epoch\":2}"},
+    {"valid":false,"text":"{\"type\":\"video_reset_fence\",\"v\":1,\"fence\":1.5,\"media_epoch\":2}"},
+    {"valid":false,"text":"{\"type\":\"video_reset_fence\",\"v\":1,\"fence\":\"1\",\"media_epoch\":2}"},
+    {"valid":false,"text":"{\"type\":\"video_reset_fence\",\"v\":1,\"fence\":1,\"fence\":1,\"media_epoch\":2}"},
+    {"valid":false,"text":"{\"type\":\"video_reset_fence\",\"v\":1,\"fence\":1,\"media_epoch\":2,\"pts\":10}"},
+    {"valid":false,"text":"{\"type\":\"video_reset_fence\",\"v\":1,\"fence\":1}"},
+    {"valid":false,"text":"{\"type\":\"video_reset_fence_ack\",\"v\":1,\"fence\":1}"}
+  ]
+}

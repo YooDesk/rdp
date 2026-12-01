@@ -16,6 +16,22 @@ function fixture(callback = () => {}) {
   };
   return {r, push, events, gaps, memory, advance: ms => {time += ms; r.tick();}};
 }
+
+test('reset fence rejects old fragments including delayed independent starts until the new epoch', () => {
+  const f=fixture();
+  f.push(1,0,3);
+  f.push(2,1,1,{total:2});
+  assert.equal(f.memory.used,2);
+  f.r.fence(2);
+  assert.equal(f.memory.used,0);
+  f.push(1,0,3);f.push(2,1,1,{total:2,offset:1});f.advance(5000);
+  assert.deepEqual(f.events,[['frame',1n]]);assert.deepEqual(f.gaps,[]);
+  assert.throws(()=>f.r.fence(1),/epoch/);
+  f.push(3,0,3,{epoch:2});
+  f.push(4,3,1,{epoch:2});
+  assert.deepEqual(f.events,[['frame',1n],['frame',3n],['frame',4n]]);
+  assert.equal(f.memory.used,0);
+});
 test('lost disposable receipt precedes later required delivery; late payload stays retired', () => {
   const f = fixture(); f.push(1, 0, 3); f.push(3, 1, 1); f.push(2, 1);
   assert.deepEqual(f.events, [['frame', 1n], ['drop', ['2']], ['frame', 3n]]);
@@ -47,7 +63,7 @@ test('receipt callback close prevents decoder delivery and releases memory', () 
   assert.deepEqual(f.events, [['frame', 1n], ['drop', ['2']]]); assert.equal(f.memory.used, 0);
 });
 test('future epoch delta waits for reliable epoch start', () => {
-  const f = fixture(); f.push(2, 1); f.advance(799); assert.equal(f.gaps.length, 0);
+  const f = fixture(); f.push(2, 1); f.advance(1599); assert.equal(f.gaps.length, 0);
   f.advance(1); assert.equal(f.gaps[0].reason, 'missing-reset'); assert.equal(f.memory.used, 0);
 });
 test('metadata dependency mismatch closes and frees partial assembly', () => {

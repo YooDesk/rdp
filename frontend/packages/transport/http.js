@@ -1,6 +1,7 @@
 // HTTP/1.1 流适配。使用成熟 parser；请求/响应流均受 yamux 窗口背压。
 import { Buffer } from 'buffer';
 import { HTTPParser } from 'http-parser-js';
+import { uploadWindow } from './upload-window.js';
 
 const encoder = new TextEncoder();
 const MAX_HEADER = 16384;
@@ -87,7 +88,12 @@ export class RemoteHTTP {
     request.signal.throwIfAborted();
     if (request.method === 'CONNECT' || request.method === 'TRACE')
       throw new TypeError('unsupported HTTP method');
+    const binary = request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() === 'application/octet-stream';
+    const bulk = binary ? uploadWindow(this.mux) : null;
+    const uploadStop = bulk ? new AbortController() : null;
+    const uploadSignal = uploadStop ? AbortSignal.any([request.signal, uploadStop.signal]) : request.signal;
     const stream = this.mux.openStream();
+
     const path = url.pathname + url.search;
     const parser = new HTTPParser(HTTPParser.RESPONSE);
     parser.maxHeaderSize = 65536;
@@ -128,6 +134,7 @@ export class RemoteHTTP {
     const fail = (error) => {
       if (failed) return;
       failed = true;
+      uploadStop?.abort(error);
       request.signal.removeEventListener('abort', abort);
       rejectResponse(error);
       if (controller) {
@@ -201,6 +208,10 @@ export class RemoteHTTP {
     parser[HTTPParser.kOnMessageComplete] = () => {
       if (!responseStarted) return;
       complete = true;
+      if (uploadStop && !uploadDone) {
+        uploadStop.abort(new DOMException('Final response stopped upload', 'AbortError'));
+        if (uploadReader) void uploadReader.cancel().catch(() => {});
+      }
       pump();
       cleanup();
     };
@@ -252,23 +263,42 @@ export class RemoteHTTP {
       await stream.writeAsync(headBytes);
       if (request.body) {
         uploadReader = request.body.getReader();
-        while (!failed) {
-          const { value, done } = await uploadReader.read();
-          if (done) break;
-          for (let offset = 0; offset < value.length; offset += 16384) {
-            request.signal.throwIfAborted();
-            const chunk = value.subarray(offset, offset + 16384);
-            await stream.writeAsync(encoder.encode(chunk.length.toString(16) + '\r\n'));
-            await stream.writeAsync(chunk);
-            await stream.writeAsync(encoder.encode('\r\n'));
+        let bodyBytesRead = 0;
+        try {
+          while (!failed) {
+            if (uploadStop?.signal.aborted) break;
+            const { value, done } = await uploadReader.read();
+            if (done || uploadStop?.signal.aborted) break;
+            bodyBytesRead += value.length;
+            for (let offset = 0; offset < value.length; offset += 16384) {
+              uploadSignal.throwIfAborted();
+              const chunk = value.subarray(offset, offset + 16384);
+              const prefix = encoder.encode(chunk.length.toString(16) + '\r\n');
+              const write = async () => {
+                uploadSignal.throwIfAborted();
+                await stream.writeAsync(prefix);
+                await stream.writeAsync(chunk);
+                await stream.writeAsync(encoder.encode('\r\n'));
+              };
+              if (bulk && bodyBytesRead > 16384) await bulk.write(write, prefix.length + chunk.length + 2, uploadSignal);
+              else await write();
+            }
           }
+          if (!failed && !uploadStop?.signal.aborted) await stream.writeAsync(encoder.encode('0\r\n\r\n'));
+        } finally {
+          uploadReader.releaseLock();
         }
-        if (!failed) await stream.writeAsync(encoder.encode('0\r\n\r\n'));
       }
       if (!failed) stream.closeWrite();
       uploadDone = true;
       cleanup();
-    })().catch(fail);
+    })().catch(error => {
+      if (uploadStop && complete && !failed && !request.signal.aborted) {
+        stream.closeWrite();
+        uploadDone = true;
+        cleanup();
+      } else fail(error);
+    });
     return ready;
   }
 }

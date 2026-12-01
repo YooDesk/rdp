@@ -48,6 +48,7 @@ export class RemoteSocket extends EventTarget {
       encodeStreamHeader(http.header(address.pathname + address.search)),
     );
     driver.io.on('data', (bytes) => {
+      if (this._finished) return;
       if (this._wireBytes + bytes.length > MAX_QUEUE) {
         this._fail(new RangeError('WebSocket wire queue exceeded'));
         return;
@@ -57,6 +58,7 @@ export class RemoteSocket extends EventTarget {
       void this._drain();
     });
     driver.on('open', () => {
+      if (this._finished) return;
       this.readyState = 1;
       this.protocol = driver.protocol ?? '';
       this._opened();
@@ -70,6 +72,7 @@ export class RemoteSocket extends EventTarget {
       this._receive(message, address.origin);
     });
     this._stream.onData = (bytes) => {
+      if (this._finished) return;
       try {
         driver.io.write(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length));
         this._stream.consume(bytes.length);
@@ -91,6 +94,7 @@ export class RemoteSocket extends EventTarget {
   _opened() { this.dispatchEvent(new Event('open')); }
 
   _receive(message, origin) {
+    if (this._finished) return;
     let data = message;
     if (typeof message !== 'string') {
       const bytes = new Uint8Array(message);
@@ -151,6 +155,15 @@ export class RemoteSocket extends EventTarget {
       .catch((error) => this._fail(error));
   }
 
+  // Cancel only this upgraded stream; normal close() keeps its RFC6455 handshake.
+  abort() {
+    if (this._finished) return;
+    this._wire.length = 0;
+    this._wireBytes = 0;
+    this._finish(1000, '', false);
+    this._stream.reset();
+  }
+
   close(code = 1000, reason = '') {
     if (code !== 1000 && !(code >= 3000 && code <= 4999))
       throw new DOMException('Invalid close code', 'InvalidAccessError');
@@ -182,6 +195,7 @@ export class RemoteSocket extends EventTarget {
         for (let offset = 0; offset < bytes.length; offset += 16384) {
           const chunk = bytes.subarray(offset, offset + 16384);
           await this._stream.writeAsync(chunk);
+          if (this._wire[0] !== bytes) return;
           this._wireBytes -= chunk.length;
         }
         this._wire.shift();

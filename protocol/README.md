@@ -1,5 +1,13 @@
 # Protocol — 当前 v2 候选与历史 v1
 
+2026-12-01候选：[Edge三角色转发扩展](edge-carrier-lanes-v1.md)定义受审能力发现、显式协商RPC和RBS2信令；[23个共享向量](edge-carrier-lanes-v1-vectors.json)覆盖新格式／混用拒绝。历史Schema与RBS1字节不变。Gateway两端已接线，并有真实headless授权／三角色／注销／关闭证明；这不读取桌面，不代替完整桌面、弱网、平台及P1–P6验收。当前状态以Desk交接候选哈希与运行证据为准。
+
+SDK候选：[媒体真实解码推进恢复策略](desk-media-decoded-progress.md)记录跨重置3000ms预算、旧客户端兼容和既有可靠退路。它不更改wire／授权，不代替严格独立媒体、文件、FPS或输入验收；新候选运行验证仍待完成。
+
+2026-11-30续作：新增可选实验候选 [carrier-lanes.resume.v1](carrier-lanes-resume-v1.md) 及 [SDK准入正反向向量](carrier-lanes-resume-v1-vectors.json)。七仓副本一致，六SDK共54项向量检查通过；基础能力、WSS与TURN权限分别校验。旧模式默认行为及历史v1资产不变；SDK检查不代表各产品入口真实互通，运行证据另行验收。
+
+2026-11-30：本地新增 `packages/transport/carrier-lanes.js`，独立且未声明可用的三角色载体绑定校验；没有复制上游实现或改动既有协议。共享40向量覆盖严格JSON、通道可靠性和代次匹配，三项定向测试通过。实际多连接协商、每载体计量及弱网互通尚未接通，不代表运行隔离已实现。
+
 会话授权采用独立的 [grant v3](session-grant-v3.schema.json) 和[限速快照](viewer-rate-v1.schema.json)。
 Control、HTTP API 和流头保持 v2；浏览器原样转交不透明 grant，Gateway 与 Connector 验签并拒绝旧 audience。参见[结构向量](viewer-rate-vectors.json)、[行为场景](viewer-rate-scenarios.json)和[设计32](../docs/design/32-connector-viewer-rate.md)。
 首次新建冻结签名快照、每Viewer独享；不新增动态限速消息/ACK/心跳。目标100000/1500，正式压测要求1000/150及36矩阵。
@@ -101,3 +109,12 @@ The optional `hello.device_revoke` capability gates revocation notifications to 
 Edge peers; old peers retain their existing lease and authority checks. Node schemas
 and positive/negative vectors are synchronized across repository snapshots. Historical
 client v1 and history/v1 remain unchanged; the native plugin ABI remains version 1.
+
+
+The additive v2 `desk.video.stream.reopen` feature and legacy fallback decision
+are defined in [desk-video-reopen-v2.md](desk-video-reopen-v2.md), with shared
+positive/negative vectors in `vectors-v2/desk-video-reopen.json`. Existing
+capability-list schemas and historical v1 assets remain unchanged.
+
+
+[Desk media reset fence v1](desk-media-reset-fence-v1.md) is an optional, explicitly offered extension for media2 ACK ownership across refreshes. The same reliable stream carries the decoder reset confirmation before the host releases old mappings. Legacy peers and binary media layouts remain unchanged; positive/negative vectors are in `vectors-v2/desk-media-reset-fence.json`.

@@ -41,6 +41,8 @@ export function installShim(link, { global = globalThis } = {}) {
   }
   Object.setPrototypeOf(ScopedWebSocket, NativeWebSocket);
   Object.defineProperty(ScopedWebSocket, 'mediaAvailable', {get: () => link.mediaAvailable === true});
+  Object.defineProperty(ScopedWebSocket, 'mediaResetFence', {value:1});
+  Object.defineProperty(ScopedWebSocket, 'mediaVersion', {get: () => link.mediaVersion || 1});
   ScopedWebSocket.prototype = NativeWebSocket.prototype;
   Object.defineProperty(ScopedWebSocket, Symbol.hasInstance, {
     value: (object) => object instanceof RemoteSocket || object instanceof NativeWebSocket,
@@ -50,7 +52,7 @@ export function installShim(link, { global = globalThis } = {}) {
   const remove = () => {
     if (global.fetch === scopedFetch) global.fetch = nativeFetch;
     if (global.WebSocket === ScopedWebSocket) global.WebSocket = NativeWebSocket;
-    installed.delete(global);
+    if (installed.get(global) === remove) installed.delete(global);
   };
   installed.set(global, remove);
   return remove;

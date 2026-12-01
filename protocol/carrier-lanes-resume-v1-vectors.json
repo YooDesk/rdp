@@ -1,0 +1,116 @@
+{
+  "v": 1,
+  "scope": "SDK admission only; no network or business-operation replay claim",
+  "cases": [
+    {
+      "id": "approved-stun",
+      "features": [
+        "carrier-lanes.v1",
+        "carrier-lanes.resume.v1"
+      ],
+      "allowWSS": true,
+      "allowTURN": true,
+      "relay": true,
+      "mode": "all",
+      "allow": true,
+      "path": "stun"
+    },
+    {
+      "id": "approved-turn",
+      "features": [
+        "carrier-lanes.v1",
+        "carrier-lanes.resume.v1"
+      ],
+      "allowWSS": true,
+      "allowTURN": true,
+      "relay": true,
+      "mode": "relay",
+      "allow": true,
+      "path": "turn"
+    },
+    {
+      "id": "old-native",
+      "features": [
+        "carrier-lanes.v1"
+      ],
+      "allowWSS": true,
+      "allowTURN": true,
+      "relay": true,
+      "mode": "all",
+      "allow": false
+    },
+    {
+      "id": "missing-base",
+      "features": [
+        "carrier-lanes.resume.v1"
+      ],
+      "allowWSS": true,
+      "allowTURN": true,
+      "relay": true,
+      "mode": "all",
+      "allow": false
+    },
+    {
+      "id": "wss-forbidden",
+      "features": [
+        "carrier-lanes.v1",
+        "carrier-lanes.resume.v1"
+      ],
+      "allowWSS": false,
+      "allowTURN": true,
+      "relay": true,
+      "mode": "all",
+      "allow": false
+    },
+    {
+      "id": "turn-forbidden",
+      "features": [
+        "carrier-lanes.v1",
+        "carrier-lanes.resume.v1"
+      ],
+      "allowWSS": true,
+      "allowTURN": false,
+      "relay": true,
+      "mode": "relay",
+      "allow": false
+    },
+    {
+      "id": "relay-admission-missing",
+      "features": [
+        "carrier-lanes.v1",
+        "carrier-lanes.resume.v1"
+      ],
+      "allowWSS": true,
+      "allowTURN": true,
+      "relay": false,
+      "mode": "all",
+      "allow": false
+    },
+    {
+      "id": "unknown-version",
+      "features": [
+        "carrier-lanes.v1",
+        "carrier-lanes.resume.v2"
+      ],
+      "allowWSS": true,
+      "allowTURN": true,
+      "relay": true,
+      "mode": "all",
+      "allow": false
+    },
+    {
+      "id": "unknown-extra-feature",
+      "features": [
+        "carrier-lanes.v1",
+        "carrier-lanes.resume.v1",
+        "future-feature"
+      ],
+      "allowWSS": true,
+      "allowTURN": true,
+      "relay": true,
+      "mode": "relay",
+      "allow": true,
+      "path": "turn"
+    }
+  ]
+}

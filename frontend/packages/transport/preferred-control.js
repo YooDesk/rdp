@@ -13,6 +13,8 @@ export async function connectPreferredControl({
   onControl,
   requestedPath,
   signal,
+  dial,
+  carrierLanes = false,
 }) {
   if (typeof prepare !== 'function' || typeof openSignal !== 'function')
     throw new TypeError('authorized preparation and signaling connection required');
@@ -38,12 +40,17 @@ export async function connectPreferredControl({
       timeoutMs,
       requestedPath,
       signal,
+      dial,
       async prepare(path, budget) {
         const approved = await prepare(path, budget);
+        const useLanes = carrierLanes && path !== 'websocket';
         let socket;
         try {
+          budget.signal.throwIfAborted();
           socket = await openSignal(approved, budget);
+          budget.signal.throwIfAborted();
         } catch (error) {
+          socket?.close();
           await disposeAfterFailure(approved, error, { retrying: false });
           throw error;
         }
@@ -53,6 +60,7 @@ export async function connectPreferredControl({
             connectionGeneration: approved.connectionGeneration,
             sessionID: approved.context.sessionID,
             negotiationGeneration: approved.context.generation,
+            carrierLanes: useLanes,
           });
         } catch (error) {
           socket.close();
@@ -66,10 +74,10 @@ export async function connectPreferredControl({
           onClose: (listener) => control.onClose(listener),
           onCandidate: (listener) => control.onCandidate(listener),
           sendCandidate: (candidate) => control.sendCandidate(candidate),
-          async exchangeOffer(offer) {
+          async exchangeOffer(offer, options = {}) {
             const answer = await control.exchangeOffer(offer, {
               timeoutMs: budget.remaining(),
-              signal: budget.signal,
+              signal: options.signal ? AbortSignal.any([budget.signal,options.signal]) : budget.signal,
             });
             // 新协商已经收到 Connector 响应，旧信令可安全释放。
             closeOlder(control);
@@ -77,9 +85,12 @@ export async function connectPreferredControl({
           },
         };
         let configuration = approved.configuration;
+        let laneFeatures;
         try {
           // 选路等待也消耗授权租约；调用方可从此刻维护原信令，并在下一代前交接。
           await onControl?.(control, approved);
+          budget.signal.throwIfAborted();
+          if (useLanes) laneFeatures = await control.waitForLaneFeatures({signal:budget.signal,timeoutMs:budget.remaining()});
           if (path === 'turn' || path === 'stun') {
             const ice = await control.waitForICE(approved.session, {
               timeoutMs: budget.remaining(),
@@ -128,10 +139,13 @@ export async function connectPreferredControl({
           ...approved,
           configuration,
           signaling,
+          requestLaneRelay: ({signal}) => control.requestRelay({signal,timeoutMs:Math.max(1,budget.remaining())}),
+          ...(useLanes ? {carrierLanes:{capabilities:laneFeatures}} : {}),
           async dispose({ retrying = false } = {}) {
             // 失败后继续选路时，等待 Coordinator 交接新代次再释放旧信令。
-            if (!retrying) closeAll();
-            await approved.dispose?.({ retrying });
+            try {
+              if (!retrying) { control.close(); controls.delete(control); }
+            } finally { await approved.dispose?.({ retrying }); }
           },
         };
       },

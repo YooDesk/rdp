@@ -13,8 +13,11 @@ export async function negotiateSession({
   signal,
   timeoutMs = 15000,
   fetchImpl = globalThis.fetch,
+  carrierLanes = false,
 }) {
   const base = new URL(origin);
+  if (typeof carrierLanes !== 'boolean' || (carrierLanes && !['stun','turn'].includes(path)))
+    throw new TypeError('carrier lanes require an explicit RTC negotiation');
   if (
     base.protocol !== 'https:' ||
     base.href !== base.origin + '/' ||
@@ -59,6 +62,7 @@ export async function negotiateSession({
           'Content-Type': 'application/json',
           'X-CSRF-Token': csrfToken,
           'X-Request-ID': requestID,
+          ...(carrierLanes ? {'X-Raccess-Transport-Features':'carrier-lanes.v1'} : {}),
         },
         body: JSON.stringify({
           expected_negotiation_generation: original.negotiation_generation,

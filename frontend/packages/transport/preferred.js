@@ -1,5 +1,6 @@
 import { connectRTC, ConnectivityError } from './rtc.js';
 import { connectRelay } from './relay.js';
+import { connectLaneSession } from './carrier-lane-session.js';
 import { disposeAfterFailure } from './release.js';
 
 const identityKeys = ['origin', 'pathPrefix', 'sessionID', 'capability', 'targetID'];
@@ -63,7 +64,14 @@ export async function connectPreferred({
   }
   const connect =
     dial ??
-    ((path, options) => (path === 'websocket' ? connectRelay(options) : connectRTC(options)));
+    ((path, options) => {
+      if (options.carrierLanes) {
+        if (path === 'websocket') throw new TypeError('carrier lanes require RTC');
+        return connectLaneSession({...options,capabilities:options.carrierLanes.capabilities,
+          generations:options.carrierLanes.generations,lanePolicy:policy});
+      }
+      return path === 'websocket' ? connectRelay(options) : connectRTC(options);
+    });
   let last = generation(context.generation) - 1n;
   const attempts = [];
   const errors = [];

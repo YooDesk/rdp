@@ -1,4 +1,5 @@
 export { connectRTC, ConnectivityError } from './rtc.js';
+export { connectLaneSession } from './carrier-lane-session.js';
 export { RemoteHTTP, encodeStreamHeader, scopedURL } from './http.js';
 export { RemoteSocket } from './socket.js';
 export { connectRelay } from './relay.js';

@@ -303,10 +303,89 @@ export class YamuxConnection {
     this.autoConsume = opts.autoConsume ?? true;
     this.maxStreams = opts.maxStreams ?? MAX_STREAMS;
     this.maxSendQueue = opts.maxSendQueue ?? 1024 * 1024;
+    this.acknowledgedUploads = opts.acknowledgedUploads ?? false;
     // Same bounded spare as Connector's inner yamux, above the per-stream bases.
     this.spareReceiveCredit = MAX_RECEIVE_CREDIT - DEFAULT_CREDIT;
     this.onStream = null; // (YamuxStream) => void   收到对端开的流
     this.onClose = null;
+    this._pings = new Map();
+    this._nextPing = 1;
+    this._pingProbeLimit = opts.pingProbeLimit ?? 6;
+    if (!Number.isInteger(this._pingProbeLimit) || this._pingProbeLimit < 0 || this._pingProbeLimit > 6)
+      throw new RangeError('invalid yamux ping probe limit');
+    this._pingStats = { requests: 0, sent: 0, probes: 0, completed: 0, failed: 0,
+      timeouts: 0, elapsedSumMs: 0, maxElapsedMs: 0 };
+    this._pingNow = opts.now ?? (() => performance.now());
+    this._pingSetTimer = opts.setTimer ?? ((callback, delay) => setTimeout(callback, delay));
+    this._pingClearTimer = opts.clearTimer ?? ((timer) => clearTimeout(timer));
+  }
+
+  // A standard connection PING follows all earlier byte-stream writes. Its ACK
+  // confirms peer receipt, not HTTP execution, disk commit or video decoding.
+  ping({ signal } = {}) {
+    if (signal?.aborted) return Promise.reject(signal.reason);
+    if (this.closed) return Promise.reject(new Error('yamux connection closed'));
+    if (this._pings.size >= 32) return Promise.reject(new RangeError('yamux ping limit exceeded'));
+    if (this._nextPing > 0xffffffff) return Promise.reject(new RangeError('yamux ping identity exhausted'));
+    const id = this._nextPing++;
+    return new Promise((resolve, reject) => {
+      const started = this._pingNow();
+      let settled = false;
+      let timer;
+      let probeTimer;
+      let probes = 0;
+      this._pingStats.requests++;
+      const finish = (error, failed = false, timedOut = false) => {
+        if (settled) return;
+        settled = true;
+        this._pings.delete(id);
+        this._pingClearTimer(timer);
+        this._pingClearTimer(probeTimer);
+        signal?.removeEventListener('abort', abort);
+        if (failed) {
+          this._pingStats.failed++;
+          if (timedOut) this._pingStats.timeouts++;
+          reject(error);
+        } else {
+          const elapsed = Math.max(0, this._pingNow() - started);
+          this._pingStats.completed++;
+          this._pingStats.elapsedSumMs += elapsed;
+          this._pingStats.maxElapsedMs = Math.max(this._pingStats.maxElapsedMs, elapsed);
+          resolve(elapsed);
+        }
+      };
+      const abort = () => finish(signal.reason, true);
+      const pending = { resolve: () => finish(null), reject: (error) => finish(error, true) };
+      this._pings.set(id, pending);
+      signal?.addEventListener('abort', abort, { once: true });
+      timer = this._pingSetTimer(() => finish(new Error('yamux ping timeout'), true, true), 15000);
+      if (signal?.aborted) { abort(); return; }
+      const transmit = (probe = false) => {
+        try {
+          if (!this._sendFrame(TAG_PING, FLAG_SYN, 0, new Uint8Array(0), id))
+            pending.reject(new Error('yamux ping blocked'));
+          else {
+            this._pingStats.sent++;
+            if (probe) this._pingStats.probes++;
+          }
+        } catch (error) {
+          pending.reject(error);
+          this._close();
+        }
+      };
+      // A stopped bulk writer can otherwise leave SCTP's last lost DATA with
+      // no following TSNs to expose its gap. Repeat only this idempotent PING,
+      // never HTTP data; six probes bound traffic without changing the deadline.
+      const probe = () => {
+        if (settled) return;
+        probes++;
+        transmit(true);
+        if (!settled && probes < this._pingProbeLimit)
+          probeTimer = this._pingSetTimer(probe, 100);
+      };
+      transmit();
+      if (!settled && this._pingProbeLimit) probeTimer = this._pingSetTimer(probe, 100);
+    });
   }
 
   /** 喂入从 DataChannel 收到的字节。 */
@@ -364,7 +443,9 @@ export class YamuxConnection {
         this._onWindowUpdate(h);
         break;
       case TAG_PING:
-        if (!(h.flags & FLAG_ACK)) {
+        if (h.flags & FLAG_ACK) {
+          if (h.streamId === 0 && h.flags === FLAG_ACK) this._pings.get(h.length)?.resolve();
+        } else {
           // 回 pong
           this._sendFrame(TAG_PING, FLAG_ACK, 0, new Uint8Array(0), h.length);
         }
@@ -509,6 +590,7 @@ export class YamuxConnection {
   _close() {
     if (this.closed) return;
     this.closed = true;
+    for (const pending of this._pings.values()) pending.reject(new Error('yamux connection closed'));
     // 关闭后不能继续处理同批次中残留的SYN，也不保留尚未消费的数据。
     this.recvBuf = new Uint8Array(0);
     for (const s of this.streams.values()) {

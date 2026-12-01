@@ -1,8 +1,12 @@
 import { dataChannelMux, bindMux } from './channel.js';
 import { RemoteHTTP, validateContext } from './http.js';
 import { MediaPeer } from './media-peer.js';
-import { mediaProfile } from './media-wire.js';
+import { MediaPeerV2 } from './media-peer-v2.js';
+import { mediaProfile } from './media-profile.js';
 import { openMediaSocket } from './media-socket.js';
+import { createLaneSignaling } from './carrier-lane-signaling.js';
+import { bindLaneChannel } from './carrier-lane-bootstrap.js';
+import { CARRIER_LANES_PROTOCOL } from './carrier-lanes.js';
 
 export class ConnectivityError extends Error {}
 
@@ -14,20 +18,56 @@ export async function connectRTC({
   context,
   grant,
   getGrant,
+  acceptCarrier,
   enableMedia = true,
   mediaRecoveryProfile = 'legacy200',
   timeoutMs = 15000,
+  onDiagnostic,
   signal,
+  carrierLane,
 }) {
   validateContext(context);
-  mediaProfile(mediaRecoveryProfile);
+  const selectedMedia = mediaProfile(mediaRecoveryProfile);
+  if (carrierLane?.role === 'media' && (!enableMedia || selectedMedia.version !== 2))
+    throw new TypeError('media lane requires dependency2');
   if (!configuration || !signaling || typeof signaling.onClose !== 'function' || timeoutMs <= 0)
     throw new TypeError('explicit RTC configuration and signaling required');
   const pc = new RTCPeerConnection(configuration);
-  const mediaPeer = enableMedia ? new MediaPeer(pc, {profile:mediaRecoveryProfile}) : null;
-  const channel = pc.createDataChannel('raccess.data.v2', {
+  if (carrierLane) {
+    try {
+      if (acceptCarrier && (carrierLane.role !== 'interactive' ||
+          !carrierLane.capabilities?.includes('carrier-lanes.resume.v1')))
+        throw new TypeError('negotiated interactive resume carrier required');
+      signaling = createLaneSignaling(signaling, carrierLane);
+    } catch (error) { pc.close(); throw error; }
+  }
+  const laneAbort = new AbortController();
+  const bootstrap = carrierLane ? pc.createDataChannel(`${CARRIER_LANES_PROTOCOL}:${carrierLane.role}`,
+    {ordered:true, protocol:CARRIER_LANES_PROTOCOL}) : null;
+  const mediaPeer = enableMedia ? (selectedMedia.version === 2 ? new MediaPeerV2(pc, {profile:mediaRecoveryProfile}) : new MediaPeer(pc, {profile:mediaRecoveryProfile})) : null;
+  const started = performance.now();
+  const progress = { phase: 'created', local: 0, remote: 0, errors: 0 };
+  const snapshot = async (phase) => {
+    if (!onDiagnostic) return;
+    const report = { phase, elapsed: Math.round(performance.now() - started),
+      local: progress.local, remote: progress.remote, errors: progress.errors, pairs: [] };
+    try {
+      const stats = await pc.getStats();
+      report.pairs = [...stats.values()].filter(s => s.type === 'candidate-pair').slice(0, 32).map(s => ({
+        local: stats.get(s.localCandidateId)?.candidateType || 'unknown',
+        remote: stats.get(s.remoteCandidateId)?.candidateType || 'unknown',
+        state: s.state, requests: s.requestsSent || 0, responses: s.responsesReceived || 0,
+        incoming: s.requestsReceived || 0,
+      }));
+    } catch {}
+    onDiagnostic(report);
+  };
+  pc.addEventListener('icecandidate', e => { if (e.candidate) progress.local++; });
+  pc.addEventListener('icecandidateerror', () => { progress.errors++; });
+  const label = acceptCarrier ? 'raccess.resume.v1' : 'raccess.data.v2';
+  const channel = pc.createDataChannel(label, {
     ordered: true,
-    protocol: 'raccess.data.v2' + (enableMedia ? mediaPeer.selected.request : ''),
+    protocol: label + (enableMedia ? mediaPeer.selected.request : ''),
   });
   let resolve;
   let reject;
@@ -42,29 +82,70 @@ export async function connectRTC({
     reject = no;
   });
   const cleanup = () => {
+    laneAbort.abort(new Error('RTC connection closed'));
+    if (carrierLane) signaling.close();
     clearTimeout(timer);
     unsubscribe();
     unsubscribeClosed();
     unsubscribeLocal();
     signal?.removeEventListener('abort', abort);
   };
+  const closePeer = () => {
+    cleanup();
+    mediaPeer?.close();
+    pc.close();
+  };
+  const selectedPair = async () => {
+    const stats = await pc.getStats();
+    const transport = [...stats.values()].find(
+      (entry) => entry.type === 'transport' && entry.selectedCandidatePairId,
+    );
+    const pair = transport && stats.get(transport.selectedCandidatePairId);
+    const local = pair && stats.get(pair.localCandidateId);
+    const remote = pair && stats.get(pair.remoteCandidateId);
+    if (!pair || !local || !remote) throw new Error('selected ICE candidate pair unavailable');
+    return {
+      local: local.candidateType,
+      remote: remote.candidateType,
+      protocol: local.protocol || remote.protocol || null,
+      relayProtocol: local.relayProtocol || remote.relayProtocol || null,
+      rttMs: Number.isFinite(pair.currentRoundTripTime) ? pair.currentRoundTripTime * 1000 : null,
+      bytesSent: pair.bytesSent,
+      bytesReceived: pair.bytesReceived,
+      diagnostics: {
+        pairs: [...stats.values()].filter((s) => s.type === 'candidate-pair').slice(0, 64).map((s) => ({
+          selected: s.id === pair.id, nominated: !!s.nominated, state: s.state,
+          sent: s.bytesSent || 0, received: s.bytesReceived || 0,
+          rttMs: Number.isFinite(s.currentRoundTripTime) ? s.currentRoundTripTime * 1000 : null,
+        })),
+        dataSent: [...stats.values()].filter((s) => s.type === 'data-channel').reduce((sum, s) => sum + (s.bytesSent || 0), 0),
+        dataReceived: [...stats.values()].filter((s) => s.type === 'data-channel').reduce((sum, s) => sum + (s.bytesReceived || 0), 0),
+      },
+    };
+  };
   const fail = (error) => {
     if (done) {
       cleanup();
       mux?._close();
-      mediaPeer?.close(); pc.close();
+      mediaPeer?.close();
+      pc.close();
       return;
     }
+    void snapshot(progress.phase);
     done = true;
     cleanup();
     channel.close();
-    mediaPeer?.close(); pc.close();
+    mediaPeer?.close();
+    pc.close();
     reject(error);
   };
   const timer = setTimeout(
     () => fail(new ConnectivityError('ICE connection deadline exceeded')),
     timeoutMs,
   );
+  const laneReady = bootstrap ? bindLaneChannel(bootstrap, carrierLane, {signal:laneAbort.signal, timeoutMs}) : Promise.resolve();
+  void laneReady.catch(fail);
+  bootstrap?.addEventListener('close', () => fail(new ConnectivityError('carrier bootstrap closed')), {once:true});
   signal?.addEventListener('abort', abort, { once: true });
   if (signal?.aborted) {
     abort();
@@ -85,6 +166,7 @@ export async function connectRTC({
   let candidateChain = Promise.resolve();
   let candidateCount = 0;
   const candidateUnsubscribe = signaling.onCandidate((candidate) => {
+    if (candidate) progress.remote++;
     if (candidate?.candidate?.length > 4096 || ++candidateCount > 64) {
       fail(new RangeError('ICE candidate limit exceeded'));
       return;
@@ -105,9 +187,34 @@ export async function connectRTC({
     () => {
       void (async () => {
         if (done) return;
+        await laneReady;
+        if (done) return;
+        void snapshot('connected');
+        if (carrierLane?.role === 'media') {
+          await mediaPeer.whenAvailable({signal:laneAbort.signal});
+          if (done) return;
+          done = true;clearTimeout(timer);
+          signal?.removeEventListener('abort', abort);
+          channel.addEventListener('close', closePeer, {once:true});
+          resolve({mediaPeer, selectedPair, close:closePeer});
+          return;
+        }
+        if (acceptCarrier) {
+          channel.addEventListener('close', closePeer, { once: true });
+          await acceptCarrier(channel, selectedPair);
+          if (done) return;
+          done = true;
+          unsubscribe();
+          unsubscribeLocal();
+          clearTimeout(timer);
+          signal?.removeEventListener('abort', abort);
+          resolve({ selectedPair, mediaPeer, close: closePeer });
+          return;
+        }
         mux = dataChannelMux(channel, () => {
           cleanup();
-          mediaPeer?.close(); pc.close();
+          mediaPeer?.close();
+          pc.close();
         });
         // 握手期间可能已经续租；绑定前交接原续租维护，使用已确认的最新 grant。
         const leaseVersion = await bindMux(mux, getGrant ? await getGrant() : grant);
@@ -129,25 +236,10 @@ export async function connectRTC({
           close() {
             cleanup();
             mux._close();
-            mediaPeer?.close(); pc.close();
+            mediaPeer?.close();
+            pc.close();
           },
-          async selectedPair() {
-            const stats = await pc.getStats();
-            const transport = [...stats.values()].find(
-              (s) => s.type === 'transport' && s.selectedCandidatePairId,
-            );
-            const pair = transport && stats.get(transport.selectedCandidatePairId);
-            const local = pair && stats.get(pair.localCandidateId);
-            const remote = pair && stats.get(pair.remoteCandidateId);
-            if (!pair || !local || !remote)
-              throw new Error('selected ICE candidate pair unavailable');
-            return {
-              local: local.candidateType,
-              remote: remote.candidateType,
-              bytesSent: pair.bytesSent,
-              bytesReceived: pair.bytesReceived,
-            };
-          },
+          selectedPair,
         });
       })().catch(fail);
     },
@@ -198,6 +290,7 @@ export async function connectRTC({
         change();
       });
     if (done) return;
+    progress.phase = 'answer-wait';
     const answering = signaling.exchangeOffer(trickle ? offer : pc.localDescription);
     // The offer is sent synchronously by the signaling adapter before candidates.
     offerSent = true;
@@ -212,6 +305,8 @@ export async function connectRTC({
     const answer = await answering;
     if (done) return;
     await pc.setRemoteDescription(answer);
+    progress.phase = 'checking';
+    void snapshot('answer');
     for (const candidate of pending.splice(0)) {
       candidateChain = candidateChain.then(() => pc.addIceCandidate(candidate));
     }
