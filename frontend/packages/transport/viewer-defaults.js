@@ -1,9 +1,11 @@
 // Preferences never replace authenticated admission.
-export function viewerDefaults(productID, search = '') {
+export function viewerDefaults(productID, search = '', pathname = '') {
   const query = new URLSearchParams(search);
   const transport = query.get('transport');
   const lanes = query.get('carrier_lanes');
-  const carrierLanes = lanes === '1' || (lanes !== '0' && productID === 'desk' &&
+  // productID is the deployment brand (e.g. yoodesk), not the business type.
+  const deskEntry = pathname === `/${productID}/webclient/desk/`;
+  const carrierLanes = lanes === '1' || (lanes !== '0' && deskEntry &&
     !['wss', 'websocket', 'resume'].includes(transport));
   return {
     carrierLanes,

@@ -9,7 +9,7 @@ const turnRefreshLeadMs = 75000;
 const turnRefreshRetryMs = 5000;
 
 export async function connectResumableSession({ context, grant, prepareCarrier, policy, onProbeError, signal,
-  initialRTCPath = 'stun' }) {
+  initialRTCPath = 'stun', probeFallback = true }) {
   validateContext(context);
   if (typeof prepareCarrier !== 'function' || policy?.allowWSS !== true)
     throw new TypeError('authorized WSS bootstrap required');
@@ -172,7 +172,7 @@ export async function connectResumableSession({ context, grant, prepareCarrier, 
       await switchTo(initialRTCPath);
     } catch (error) {
       if (recovering) await recovering;
-      else if (!outerSignal.aborted && initialRTCPath === 'stun' && error instanceof ConnectivityError)
+      else if (probeFallback && !outerSignal.aborted && initialRTCPath === 'stun' && error instanceof ConnectivityError)
         await switchTo(policy.allowTURN === true ? 'mixed' : 'stun');
       else throw error;
     }

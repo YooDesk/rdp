@@ -15,3 +15,12 @@ WebService dynamic-plugin acceptance exposed startup failure in released MIPS pl
 2026-11-25 shared transport sync: bounded browser receive windows and current API descriptions synchronized; bundled shared SFTP source aligned. RDP already has independent direction pumps, so its business relay is unchanged. Host dynamic-plugin regression passed with the existing RDP DLL. No release.
 
 QEMU release acceptance (2026-11-25, explicit user decision): cross-compile, inspect target ABI/static or shared-library dependencies, and perform bounded startup/config/plugin-load smoke checks. Do not run full Rust/Go test suites or throughput gates under emulation. Existing native-runner regression policy is unchanged. Full-suite results and physical throughput must be established on native hardware.
+
+
+## 2026-12-02: branded Desk defaults and bounded startup selection
+
+Fixed shared SDK selection to distinguish the deployment brand from the Desk business path; keep explicit legacy/WSS choices. Lane startup delegates fresh TURN/WSS selection to the outer selector instead of masking its original connectivity failure with an unapproved inner mixed probe. Current SDK build and complete suite passed: 175 passing, 1 existing skipped. Other business viewers retain their defaults.
+
+Actual Gateway/Native/Host verification: four default role routes each exceeded the user-requested 300 seconds with bilateral 500MiB/small-file rounds, three independent role peers and actual expiry2000 media; zero decode/data errors. Default RTC-unavailable startup selected WSS with real video; authorized TURN interactive UDP blackhole recovered to WSS in 3225.976ms and made no new interactive RTC for ten seconds. Five minutes of 10% loss passed its historical business/media gates; bounded output samples still observed ~1078ms gaps. These are local controlled-network results, not WAN or all-platform acceptance.
+
+IMPORTANT: whole-group frequent same-session STUN/TURN/WSS switching is unsupported, not accepted. The live new-mode viewer has no switchTransport and repeated role replacement is rejected. Do not count legacy switching or one-way interactive recovery as that feature. See Gateway/Desk docs/default-carrier-lanes-validation-20261202.md for exact evidence, the interrupted locked-desktop attempt and DPAPI fixture limitation. No new release/deployment.

@@ -14,7 +14,9 @@ export async function connectInteractiveRecovery(options, connect = connectResum
   options.signal?.throwIfAborted();
   let probeFailure;
   const link = await connect({context:options.context,grant:options.grant,signal:options.signal,
-    policy:options.lanePolicy,initialRTCPath,
+    // The outer selector owns fresh TURN/WSS approval. Do not turn an initial
+    // connectivity failure into an unapproved inner mixed-ICE request.
+    policy:options.lanePolicy,initialRTCPath,probeFallback:false,
     onProbeError(error) { probeFailure = error; },
     async prepareCarrier(path) {
       if (path === 'websocket') return {url:options.url,deviceBind:options.deviceBind,getGrant:options.getGrant};

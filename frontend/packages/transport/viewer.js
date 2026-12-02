@@ -102,7 +102,7 @@ async function connectDeskEntry(productID) {
 export async function connectViewer(productID, recovery) {
   if (!/^[a-z][a-z0-9-]{0,31}$/.test(productID)) throw new TypeError('invalid product');
   const origin = location.origin;
-  const {carrierLanes, mediaRecoveryProfile, requestedPath} = viewerDefaults(productID, location.search);
+  const {carrierLanes, mediaRecoveryProfile, requestedPath} = viewerDefaults(productID, location.search, location.pathname);
   const selectedMediaProfile = mediaProfile(mediaRecoveryProfile);
   if (carrierLanes && ((requestedPath !== undefined && !['stun','turn'].includes(requestedPath)) || selectedMediaProfile.version !== 2))
     throw new TypeError('carrier lanes require RTC and dependency2');

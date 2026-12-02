@@ -1,6 +1,8 @@
 import test from 'node:assert/strict';
 import {test as run} from 'node:test';
 import {connectInteractiveRecovery} from '../packages/transport/carrier-lane-resume.js';
+import {connectPreferred} from '../packages/transport/preferred.js';
+import {ConnectivityError} from '../packages/transport/rtc.js';
 
 const options={capabilities:['carrier-lanes.v1','carrier-lanes.resume.v1'],
   lanePolicy:{allowWSS:true,allowTURN:true},configuration:{iceTransportPolicy:'all'},
@@ -12,6 +14,7 @@ run('approved bootstrap and both carriers preserve the original logical authoriz
   const link={path:'stun',background:Promise.resolve(),close(){events.push('close');}};
   const result=await connectInteractiveRecovery({...options,requestLaneRelay:async()=>events.push('approved')},async value=>{
     events.push('connect');test.equal(value.context,options.context);test.equal(value.grant,options.grant);
+    test.equal(value.probeFallback,false);
     const wss=await value.prepareCarrier('websocket');test.equal(wss.deviceBind,options.deviceBind);
     const rtc=await value.prepareCarrier('stun');test.equal(rtc.signaling,options.signaling);
     test.equal(rtc.enableMedia,false);test.equal(rtc.carrierLane.role,'interactive');
@@ -74,4 +77,26 @@ run('abort during background RTC preparation closes the completed logical link',
     return {path:'stun',background:Promise.resolve(),close(){closed++;}};
   }),/cancelled/);
   test.equal(closed,1);
+});
+
+run('failed role RTC stages return to the outer bounded TURN/WSS selector',async()=>{
+  const context={origin:'https://fixture.test',pathPrefix:'/yoodesk/webclient/',sessionID:'original',
+    capability:'desktop',targetID:'screen',generation:'1'};
+  const paths=[];let generation=0,closed=0;
+  const link=await connectPreferred({context,policy:options.lanePolicy,
+    prepare:async path=>({...options,context:{...context,generation:String(++generation)},
+      configuration:{iceTransportPolicy:path==='turn'?'relay':'all',iceServers:[]}}),
+    dial:async(path,prepared)=>{
+      paths.push(path);
+      if(path==='websocket')return {close(){},selectedPair:async()=>({local:'websocket',remote:'websocket'})};
+      return connectInteractiveRecovery(prepared,async value=>{
+        // The legacy inner fallback would request an unapproved mixed path and
+        // mask this connectivity error before the outer selector sees it.
+        if(value.probeFallback!==false)await value.prepareCarrier('mixed');
+        value.onProbeError(new ConnectivityError('fixture RTC unavailable'));
+        return {path:'websocket',background:Promise.resolve(),close(){closed++;}};
+      });
+    }});
+  test.deepEqual(paths,['stun','turn','websocket']);test.equal(closed,2);test.equal(link.path,'websocket');
+  await link.close();
 });
