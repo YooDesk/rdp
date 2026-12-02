@@ -109,7 +109,7 @@ export async function connectViewer(productID, recovery) {
   const {carrierLanes, mediaRecoveryProfile, requestedPath} = recovery?.legacyTransport?
     {...defaults,carrierLanes:false,requestedPath:'resume'}:defaults;
   const selectedMediaProfile = mediaProfile(mediaRecoveryProfile);
-  const fastLanes=carrierLanes && requestedPath===undefined;
+  let fastLanes=false;
   if (carrierLanes && ((requestedPath !== undefined && !['stun','turn'].includes(requestedPath)) || selectedMediaProfile.version !== 2))
     throw new TypeError('carrier lanes require RTC and dependency2');
   if (requestedPath !== undefined && !['stun', 'turn', 'websocket', 'resume'].includes(requestedPath))
@@ -248,6 +248,7 @@ export async function connectViewer(productID, recovery) {
       targetID: authorized.target_id,
     };
     common = { origin, productID, csrfToken, fetchImpl: nativeFetch };
+    fastLanes=carrierLanes && requestedPath===undefined && created.policy.allowWSS===true;
     const selection = {
       carrierLanes,
       requestedPath,
@@ -326,7 +327,6 @@ export async function connectViewer(productID, recovery) {
       },
     };
     if (fastLanes) {
-      if(created.policy.allowWSS!==true)throw new Error('viewer WSS policy denied');
       const budget={signal:selection.signal,remaining:()=>Math.max(1,Math.ceil(selectionDeadline-performance.now()))};
       const approved=await selection.prepare('resume',budget);
       const socket=await selection.openSignal(approved,budget);
@@ -460,14 +460,17 @@ export async function connectViewer(productID, recovery) {
       state,
       async getTransportState() {
         if (closed) throw new Error('viewer transport closed');
-        const path = link.path;
-        const currentPair = await link.selectedPair();
+        const switchable = link.mode === 'carrier-lanes.switch.v1';
+        const lanes = switchable ? await link.selectedPairs() : undefined;
+        const path = switchable ? lanes.interactive.path : link.path;
+        if (path === null || closed) return null;
+        const currentPair = switchable ? lanes.interactive : await link.selectedPair();
         if (closed || path !== link.path) return null;
         pair = currentPair;
         pairPath = path;
         return { path, pair: currentPair, channel: describeTransport(path, currentPair),
           ...(link.mode?{mode:link.mode}:{}),
-          ...(link.selectedPairs ? {lanes:await link.selectedPairs()} : {}),
+          ...(link.selectedPairs ? {lanes:lanes??await link.selectedPairs()} : {}),
           attempts: state.attempts, probeEvents: probeEvents.map((event) => ({ ...event })) };
       },
       ...(requestedPath === 'resume' ? { switchTransport: link.switchTo } : {}),

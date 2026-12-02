@@ -9,9 +9,9 @@ import { jitterDelay } from './drain-poller.js';
 const turnRefreshLeadMs = 75000;
 const turnRefreshRetryMs = 5000;
 
-export async function connectResumableSession({ context, grant, prepareCarrier, policy, onProbeError, signal,
+export async function connectResumableSession({ context, grant, getGrant, prepareCarrier, policy, onProbeError, signal,
   initialRTCPath = 'stun', probeFallback = true, autoProbe = true,
-  relayConnector = connectRelay, rtcConnector = connectRTC }) {
+  relayConnector = connectRelay, rtcConnector = connectRTC, retryBootstrap = false, onSessionClose }) {
   validateContext(context);
   if (typeof prepareCarrier !== 'function' || policy?.allowWSS !== true)
     throw new TypeError('authorized WSS bootstrap required');
@@ -24,13 +24,15 @@ export async function connectResumableSession({ context, grant, prepareCarrier, 
     lifetime.abort();
     clearTimeout(turnRefreshTimer);
     active?.close();
+    onSessionClose?.();
   } });
   const outerSignal = signal ? AbortSignal.any([lifetime.signal, signal]) : lifetime.signal;
-  let activePath;
+  let activePath, activeGeneration;
   const attempts = [];
   const probes = [];
   let pending;
   let recovering;
+  let bindingStarted = false;
   let bound = false;
   let leaseVersion;
   let generation = 0;
@@ -100,13 +102,15 @@ export async function connectResumableSession({ context, grant, prepareCarrier, 
         throw new ConnectivityError('direct WebRTC probe deadline exceeded');
       throw error;
     }).finally(()=>preparedStage?.disposeCarrier?.());
-    if (outerSignal.aborted) {
+    if (signal.aborted || session.carrierGeneration !== next) {
       replacement.close();
-      outerSignal.throwIfAborted();
+      signal.throwIfAborted();
+      throw new ConnectivityError('confirmed carrier closed before activation');
     }
     active?.close();
     active = replacement;
     activePath = selectedPath;
+    activeGeneration = next;
     clearTimeout(turnRefreshTimer);
     if (selectedPath === 'turn' && Number.isFinite(turnExpiry)) scheduleTURNRefresh(replacement, turnExpiry);
     attempts.push({ path: selectedPath, outcome: 'connected' });
@@ -134,12 +138,16 @@ export async function connectResumableSession({ context, grant, prepareCarrier, 
   function recover(_generation, reason) {
     clearTimeout(turnRefreshTimer);
     active?.close();
-    if (!bound || recovering || session.attached || outerSignal.aborted) return;
+    if ((!bound && !(retryBootstrap && bindingStarted)) || recovering || session.attached || outerSignal.aborted) return;
     attempts.push({path: activePath, outcome: 'lost',
       reason: reason === 'ack-stalled' ? 'ack-stalled' : 'carrier-closed'});
     if (attempts.length > 40) attempts.shift();
     recovering = Promise.resolve().then(async () => {
       await pending?.catch(() => {});
+      if (!bound) {
+        await bootstrap();
+        return;
+      }
       const paths = ['websocket', 'websocket', 'stun', ...(policy.allowTURN === true ? ['turn'] : [])];
       let failure;
       for (const path of paths) {
@@ -154,20 +162,55 @@ export async function connectResumableSession({ context, grant, prepareCarrier, 
         session.close();
         if (failure) onProbeError?.(failure);
       }
-    }).finally(() => { recovering = undefined; });
+    }).catch(error => {
+      if (!outerSignal.aborted) {
+        session.close();
+        onProbeError?.(error);
+      }
+    }).finally(() => {
+      recovering = undefined;
+      if (!session.attached && !outerSignal.aborted) recover();
+    });
   }
 
   outerSignal.addEventListener('abort', session.close, { once: true });
 
+  async function bootstrap() {
+    let delay = 250;
+    while (!session.attached) {
+      outerSignal.throwIfAborted();
+      try {
+        await switchTo('websocket');
+      } catch (error) {
+        if (!retryBootstrap) throw error;
+        outerSignal.throwIfAborted();
+        await new Promise(resolve => {
+          const finish = () => {
+            clearTimeout(timer);
+            outerSignal.removeEventListener('abort', finish);
+            resolve();
+          };
+          const timer = setTimeout(finish, jitterDelay(delay));
+          outerSignal.addEventListener('abort', finish, {once:true});
+        });
+        delay = Math.min(delay * 2, 5000);
+      }
+    }
+  }
+
   try {
-    await switchTo('websocket');
-    const bindingTimeout = setTimeout(session.close, 15000);
+    await bootstrap();
+    bindingStarted = true;
+    const bindingTimeout = retryBootstrap ? setInterval(session.dropCarrier, 30000) : setTimeout(session.close, 15000);
     try {
-      leaseVersion = await bindMux(session.mux, grant);
+      const binding = bindMux(session.mux, getGrant ? await getGrant() : grant);
+      if (!session.attached) recover();
+      leaseVersion = await binding;
       bound = true;
       if (!session.attached) recover();
     } finally {
-      clearTimeout(bindingTimeout);
+      if (retryBootstrap) clearInterval(bindingTimeout);
+      else clearTimeout(bindingTimeout);
     }
   } catch (error) {
     session.close();
@@ -190,6 +233,8 @@ export async function connectResumableSession({ context, grant, prepareCarrier, 
     mux: session.mux,
     leaseVersion,
     get path() { return activePath; },
+    get attached() { return this.carrierGeneration !== undefined; },
+    get carrierGeneration() { return session.carrierGeneration === activeGeneration ? activeGeneration : undefined; },
     attempts,
     http,
     get mediaAvailable() { return active?.mediaPeer?.available === true; },

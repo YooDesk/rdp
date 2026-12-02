@@ -19,6 +19,7 @@ export async function connectRTC({
   grant,
   getGrant,
   acceptCarrier,
+  validateLanePair,
   enableMedia = true,
   mediaRecoveryProfile = 'legacy200',
   timeoutMs = 15000,
@@ -98,7 +99,7 @@ export async function connectRTC({
     mediaPeer?.close();
     pc.close();
   };
-  const selectedPair = async () => {
+  const readSelectedPair = async () => {
     const stats = await pc.getStats();
     const transport = [...stats.values()].find(
       (entry) => entry.type === 'transport' && entry.selectedCandidatePairId,
@@ -106,7 +107,7 @@ export async function connectRTC({
     const pair = transport && stats.get(transport.selectedCandidatePairId);
     const local = pair && stats.get(pair.localCandidateId);
     const remote = pair && stats.get(pair.remoteCandidateId);
-    if (!pair || !local || !remote) throw new Error('selected ICE candidate pair unavailable');
+    if (!pair || !local || !remote) return null;
     return {
       local: local.candidateType,
       remote: remote.candidateType,
@@ -125,6 +126,17 @@ export async function connectRTC({
         dataReceived: [...stats.values()].filter((s) => s.type === 'data-channel').reduce((sum, s) => sum + (s.bytesReceived || 0), 0),
       },
     };
+  };
+  const selectedPair = async () => {
+    const deadline = performance.now() + 2500;
+    do {
+      laneAbort.signal.throwIfAborted();
+      const pair = await readSelectedPair();
+      laneAbort.signal.throwIfAborted();
+      if (pair) return pair;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    } while (performance.now() < deadline);
+    throw new ConnectivityError('selected ICE candidate pair unavailable');
   };
   const fail = (error) => {
     if (done) {
@@ -146,7 +158,10 @@ export async function connectRTC({
     () => fail(new ConnectivityError('ICE connection deadline exceeded')),
     timeoutMs,
   );
-  const laneReady = bootstrap ? bindLaneChannel(bootstrap, carrierLane, {signal:laneAbort.signal, timeoutMs}) : Promise.resolve();
+  const laneReady = bootstrap ? bindLaneChannel(bootstrap, carrierLane, {
+    signal:laneAbort.signal, timeoutMs,
+    beforeBind:validateLanePair && (async()=>validateLanePair(await selectedPair())),
+  }) : Promise.resolve();
   void laneReady.catch(fail);
   bootstrap?.addEventListener('close', () => fail(new ConnectivityError('carrier bootstrap closed')), {once:true});
   signal?.addEventListener('abort', abort, { once: true });

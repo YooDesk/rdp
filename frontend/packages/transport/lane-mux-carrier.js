@@ -24,6 +24,7 @@ export async function connectMuxCarrier({parent,context,acceptCarrier,signal}) {
   };
   stream.onDrain=()=>channel.dispatchEvent(new Event('bufferedamountlow'));
   const pair=()=>parent.selectedPair();
+  signal?.addEventListener('abort',close,{once:true});
   try {
     await stream.writeAsync(encodeStreamHeader({kind:'carrier_lane_v1',session_id:context.sessionID,
       negotiation_generation:context.generation,role:'bulk'}));
@@ -31,4 +32,5 @@ export async function connectMuxCarrier({parent,context,acceptCarrier,signal}) {
     await acceptCarrier(channel,pair);
     return {selectedPair:pair,close};
   }catch(error){close();throw error;}
+  finally{signal?.removeEventListener('abort',close);}
 }

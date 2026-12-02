@@ -68,6 +68,7 @@ export function resumableMux({ onCarrierLost, onClose, client = true,
     };
     const listeners = { message, bufferedamountlow: sample, close: lost, error: lost };
     const attachment = {
+      lost,
       dispose() {
         clearTimer(stallTimer);
         link.detach();
@@ -80,11 +81,11 @@ export function resumableMux({ onCarrierLost, onClose, client = true,
     active = attachment;
     for (const [event, listener] of Object.entries(listeners)) channel.addEventListener(event, listener);
     link.flush();
-    if (isRTC && typeof onCarrierLost === 'function') {
-      // ICE can leave a blackholed DataChannel open for tens of seconds.
+    if (typeof onCarrierLost === 'function') {
+      // A blackholed RTC or WSS connection may still report an open channel.
       // Watch actual sent bytes, never local queues or idle time. Only retire
       // this carrier: the logical mux and its once-only replay ledger survive.
-      const deadline = Math.max(3000, Math.min(60000, roundTripMs * 4));
+      const deadline = Math.max(isRTC ? 3000 : 30000, Math.min(60000, roundTripMs * 4));
       let acknowledged = link.progress().acknowledged, waitingSince = null;
       const check = () => {
         if (active !== attachment) return;
@@ -160,5 +161,5 @@ export function resumableMux({ onCarrierLost, onClose, client = true,
     });
   }
 
-  return { mux, activate, confirm, get attached() { return active !== undefined; }, close: () => mux._close() };
+  return { mux, activate, confirm, dropCarrier: () => active?.lost(), get attached() { return this.carrierGeneration !== undefined; }, get carrierGeneration() { return !mux.closed && active ? generation : undefined; }, close: () => mux._close() };
 }

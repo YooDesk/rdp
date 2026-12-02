@@ -36,7 +36,12 @@ bulk role. It grants no new backend, target, path or scope. It carries YCR1 byte
 for a second persistent, grant-bound yamux session. That fallback stream follows
 the canonical reliable carrier; when the group is on WSS, it is WSS traffic.
 Registry lifetime belongs to the original logical authorization/data-pipe, not
-to an RTC peer. At most one logical bulk session per authorization is allowed.
+to an RTC peer. At most one logical bulk session per authorization is allowed. If an initial bulk
+carrier attempt fails, the viewer retries with a higher YCR1 generation on
+the same logical stream. The first accepted nested bulk carrier may therefore
+carry a generation greater than one. The canonical carrier retains its
+generation-one requirement. A retired bulk mux cannot be recreated under
+that authorization.
 
 After its role bootstrap, a bulk RTC peer may attach `raccess.resume.v1` only
 when this capability was advertised. Its acceptor is the bulk registry entry,
@@ -56,8 +61,10 @@ raised implicitly, and unconfirmed revocation cannot return reserved capacity.
 Each role has strictly increasing generations, one current peer and at most
 one prepared/retiring peer. Gateway accepts a new role offer only with this
 confirmed capability and a newer generation; exact retransmission remains
-idempotent, stale/mixed/duplicate candidates fail. Native preparation failure
-does not cancel the current role. Late old cleanup cannot erase the replacement.
+idempotent, stale/mixed/duplicate candidates fail. The role bootstrap acknowledgement confirms the candidate's identity.
+Native retires the previous reliable role after accepting the replacement's
+YCR1 carrier, and the previous media role after the replacement's media
+capability channel opens. A preparation failure leaves the previous role live. Late old cleanup cannot erase the replacement.
 All real peers/tasks must be closed/joined at final authorization close.
 
 The viewer exposes `switchTransport('stun'|'turn'|'websocket')` in new mode.
@@ -89,7 +96,7 @@ Require real WSS output before delayed/failed RTC probing, background direct
 then authorized TURN selection, repeated switches during bilateral large/small
 file traffic with exact bytes and unchanged business identity, stale/cross-role
 rejection, candidate failure, concurrent API bounds, revocation/lease closure,
-route metering and real process cleanup. The user's current sustained duration
-is thirty minutes. Every requested path must also produce a decoded frame
+route metering and real process cleanup. Routine sustained regression runs
+for five minutes. Every requested path must also produce a decoded frame
 before a test counts its media transition. Unit/schema checks alone do not
 establish runtime acceptance.

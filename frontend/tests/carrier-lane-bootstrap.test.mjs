@@ -34,6 +34,16 @@ test('subscribes before open, sends one scoped bind and waits for matching bound
   assert.equal(ready, true);
 });
 
+test('a lane with the wrong selected pair sends no bind', async () => {
+  const channel = new Channel();
+  const pending = bindLaneChannel(channel, scope, {
+    beforeBind: async () => { throw new Error('unexpected ICE path'); },
+  });
+  channel.open();
+  await assert.rejects(pending, /unexpected ICE path/);
+  assert.deepEqual(channel.sent, []);
+});
+
 test('foreign role, stale generation, binary and duplicate bindings fail', async () => {
   for (const value of [bound('media'),bound('interactive','1'),new ArrayBuffer(1),bound().replace('"kind":"bound"','"kind":"bound","kind":"bound"')]) {
     const channel = new Channel();channel.open();
@@ -96,4 +106,46 @@ test('existing RTC driver negotiates its role and rejects wrong bound before bin
     assert.equal(grants,0);assert.equal(rootClosed,0);assert.equal(listeners.size,0);
     assert.equal(peers[0].connectionState,'closed');
   } finally { globalThis.RTCPeerConnection = previous; }
+});
+
+test('an open RTC channel waits for the browser to publish its ICE candidate pair', async t => {
+  let statsReads = 0;
+  class Peer extends EventTarget {
+    connectionState = 'new';
+    createDataChannel(label, options) {
+      this.channel = new Channel();
+      Object.assign(this.channel, {label, protocol:options.protocol});
+      return this.channel;
+    }
+    async createOffer() { return {type:'offer',sdp:'v=0\\r\\n'}; }
+    async setLocalDescription(value) { this.localDescription = value; }
+    async setRemoteDescription() { this.channel.open(); }
+    async getStats() {
+      if (++statsReads === 1) return new Map();
+      return new Map([
+        ['transport',{type:'transport', selectedCandidatePairId:'pair'}],
+        ['pair',{type:'candidate-pair', localCandidateId:'local', remoteCandidateId:'remote'}],
+        ['local',{candidateType:'host'}], ['remote',{candidateType:'host'}],
+      ]);
+    }
+    close() { this.connectionState = 'closed'; }
+  }
+  const previous = globalThis.RTCPeerConnection;
+  globalThis.RTCPeerConnection = Peer;
+  t.after(() => { globalThis.RTCPeerConnection = previous; });
+  const link = await connectRTC({
+    configuration:{}, enableMedia:false, timeoutMs:1000,
+    context:{sessionID:'session',generation:'1',capability:'desktop',targetID:'screen',pathPrefix:'/desk/webclient/',origin:'https://example.test'},
+    signaling:{
+      async exchangeOffer() { return {type:'answer',sdp:'v=0\\r\\n'}; },
+      sendCandidate() {}, onCandidate() { return () => {}; }, onClose() { return () => {}; },
+    },
+    async acceptCarrier(_channel, selectedPair) {
+      const pair = await selectedPair();
+      assert.equal(pair.local,'host');
+      assert.equal(pair.remote,'host');
+      assert.equal(statsReads,2);
+    },
+  });
+  link.close();
 });

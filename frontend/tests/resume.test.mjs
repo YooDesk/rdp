@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ResumableCarrier } from '../packages/transport/resume.js';
 import { resumableMux } from '../packages/transport/resume-mux.js';
+import { connectResumableSession } from '../packages/transport/resume-session.js';
+import { encodeStreamHeader } from '../packages/transport/http.js';
 
 test('invalid confirmation closes only the candidate', async () => {
   class Candidate extends EventTarget {
@@ -143,4 +145,103 @@ test('replacement skips records acknowledged before their replay reaches the new
   assert.equal(Number(new DataView(data[0].buffer).getBigUint64(1)), 16373);
   assert.deepEqual(Buffer.concat(data.map(frame => Buffer.from(frame.subarray(11)))), Buffer.from(bytes.subarray(16373)));
   sender.close();
+});
+
+test('WSS watchdog ignores idle time and retires an open carrier after ACK stops', () => {
+  let clock=0, tick;
+  const losses=[];
+  const session=resumableMux({
+    now:()=>clock,
+    setTimer:callback=>{tick=callback;},
+    clearTimer:()=>{tick=undefined;},
+    onCarrierLost:(...args)=>losses.push(args),
+  });
+  class Channel extends EventTarget {
+    readyState=1;
+    bufferedAmount=0;
+    send() {}
+    close() { this.readyState=3; }
+  }
+  const channel=new Channel();
+  const receive=session.activate(1,channel);
+  clock=120000;
+  tick();
+  assert.deepEqual(losses,[]);
+  const stream=session.mux.openStream();
+  stream.write(Uint8Array.of(1,2,3));
+  tick();
+  clock+=29000;
+  const ack=new Uint8Array(11);
+  ack[0]=1;
+  new DataView(ack.buffer).setBigUint64(1,1n);
+  receive(ack);
+  tick();
+  clock+=29000;
+  tick();
+  assert.deepEqual(losses,[]);
+  clock+=1000;
+  tick();
+  assert.deepEqual(losses,[[1,'ack-stalled']]);
+  assert.equal(channel.readyState,3);
+  assert.equal(session.mux.closed,false);
+  session.close();
+});
+
+test('bulk retries the lost first confirmation and binds one logical mux', async () => {
+  const connector=resumableMux({client:false});
+  let binds=0;
+  connector.mux.onStream=stream=>{
+    binds++;
+    stream.onData=bytes=>{
+      assert.equal(JSON.parse(new TextDecoder().decode(bytes.subarray(8))).grant,'renewed-grant');
+      stream.consume(bytes.length);
+      stream.write(encodeStreamHeader({kind:'bind_result',ok:true,lease_version:'1'}));
+    };
+  };
+  class Channel extends EventTarget {
+    readyState=1;
+    bufferedAmount=0;
+    send(bytes) {
+      queueMicrotask(()=>this.peer.dispatchEvent(new MessageEvent('message',{data:bytes.slice().buffer})));
+    }
+    close() { this.readyState=3; }
+  }
+  const generations=[];
+  async function dial({acceptCarrier},type,closeAfterConfirm=false) {
+    const browser=new Channel(), server=new Channel();
+    browser.peer=server;
+    server.peer=browser;
+    server.addEventListener('message',function preface(event){
+      server.removeEventListener('message',preface);
+      const generation=Number(new DataView(event.data).getBigUint64(4));
+      generations.push(generation);
+      if(generation!==1)server.send(new Uint8Array(event.data));
+      connector.activate(generation,server);
+      if(generation===1)browser.dispatchEvent(new Event('close'));
+    });
+    const selectedPair=async()=>({local:type,remote:type});
+    await acceptCarrier(browser,selectedPair);
+    if(closeAfterConfirm)browser.dispatchEvent(new Event('close'));
+    return {selectedPair,close:()=>browser.close()};
+  }
+  const link=await connectResumableSession({
+    context:{origin:'https://example.test',pathPrefix:'/desk/webclient/',sessionID:'desk',generation:'1',
+      capability:'desktop',targetID:'screen'},
+    grant:'initial-grant',getGrant:async()=>generations.length>1?'renewed-grant':'initial-grant',
+    policy:{allowWSS:true},prepareCarrier:()=>({}),autoProbe:false,retryBootstrap:true,
+    signal:AbortSignal.timeout(5000),
+    relayConnector:options=>dial(options,'websocket'),
+    rtcConnector:options=>dial(options,'host',true),
+  });
+  try {
+    assert.deepEqual(generations,[1,2]);
+    assert.equal(binds,1);
+    assert.equal(link.leaseVersion,'1');
+    await assert.rejects(link.switchTo('stun'),/closed before activation/);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(generations,[1,2,3,4]);
+    assert.equal(link.path,'websocket');
+    assert.equal(link.attached,true);
+    assert.equal(binds,1);
+  }finally{link.close();connector.close();}
 });
