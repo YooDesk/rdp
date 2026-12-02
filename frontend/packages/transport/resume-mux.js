@@ -75,7 +75,8 @@ export function resumableMux({ onCarrierLost, onClose, client = true,
         poller.reset();
         for (const [event, listener] of Object.entries(listeners))
           channel.removeEventListener(event, listener);
-        channel.close();
+        if (isRTC) channel.close();
+        else channel.close(1000, 'done');
       },
     };
     active = attachment;

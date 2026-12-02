@@ -11,7 +11,8 @@ const turnRefreshRetryMs = 5000;
 
 export async function connectResumableSession({ context, grant, getGrant, prepareCarrier, policy, onProbeError, signal,
   initialRTCPath = 'stun', probeFallback = true, autoProbe = true,
-  relayConnector = connectRelay, rtcConnector = connectRTC, retryBootstrap = false, onSessionClose }) {
+  relayConnector = connectRelay, rtcConnector = connectRTC, retryBootstrap = false, onSessionClose,
+  runRTCRecovery = attempt => attempt() }) {
   validateContext(context);
   if (typeof prepareCarrier !== 'function' || policy?.allowWSS !== true)
     throw new TypeError('authorized WSS bootstrap required');
@@ -153,7 +154,10 @@ export async function connectResumableSession({ context, grant, getGrant, prepar
       for (const path of paths) {
         if (session.attached || outerSignal.aborted) return;
         try {
-          await switchTo(path);
+          if (path === 'websocket') await switchTo(path);
+          else await runRTCRecovery(() => {
+            if (!session.attached && !outerSignal.aborted) return switchTo(path);
+          });
         } catch (error) {
           failure = error;
         }

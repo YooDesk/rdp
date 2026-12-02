@@ -37,6 +37,28 @@ test('WSS business is returned while RTC preparation is blocked',async()=>{
   assert.equal(link.path,'stun');assert.equal(link.mediaAvailable,true);link.close();
 });
 
+test('recovery waits for a failed group switch to release RTC preparation',async()=>{
+  let rejectTurn;
+  const f=fixture(path=>path==='turn'
+    ? new Promise((_resolve,reject)=>{rejectTurn=reject;})
+    : Promise.resolve({configuration:{}}));
+  const link=await connectFastLaneSession(f.options,f.deps);
+  try {
+    await link.background;
+    const switching=link.switchTransport('turn');
+    const failed=assert.rejects(switching,/TURN unavailable/);
+    let resumed=0;
+    const waiting=f.calls.map(call=>call.runRTCRecovery(()=>{resumed++;}));
+    await Promise.resolve();
+    assert.equal(resumed,0);
+    rejectTurn(new ConnectivityError('TURN unavailable'));
+    await failed;
+    await Promise.all(waiting);
+    assert.equal(resumed,2);
+    assert.equal(link.path,'stun');
+  }finally{link.close();}
+});
+
 test('repeated path changes reuse both logical sessions without replaying business writes',async()=>{
   const f=fixture(),link=await connectFastLaneSession(f.options,f.deps);await link.background;
   const originalMux=link.mux,body=new Uint8Array([1,2,3]);

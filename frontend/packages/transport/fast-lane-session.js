@@ -17,6 +17,7 @@ export async function connectFastLaneSession(options,{
   const signal=options.signal?AbortSignal.any([options.signal,lifetime.signal]):lifetime.signal;
   const generations={interactive:0n,bulk:0n,media:0n};
   let mediaRefreshTimer;
+  let switching;
   let closed=false,busy=false,media=null,stageICE=null,stagePath=null,selectedPath='websocket',lastProbeError,mediaPublication=0;
   const attempts=[];
   const mediaObservers=new Set();
@@ -73,13 +74,19 @@ export async function connectFastLaneSession(options,{
       return {...prepared,disposeCarrier};
     }catch(error){disposeCarrier();throw error;}
   };
-  const main=await connectResume({...options,signal,autoProbe:false,probeFallback:false,
+  // Recovery can try WSS independently. A fresh RTC probe must wait for
+  // the current switch's ICE stage to release the shared signaling control.
+  const runRTCRecovery=async attempt=>{
+    while(busy)await switching.catch(()=>{});
+    return attempt();
+  };
+  const main=await connectResume({...options,signal,autoProbe:false,probeFallback:false,runRTCRecovery,
     onSessionClose:()=>lifetime.abort(),
     prepareCarrier:(path,{signal})=>prepareRole('interactive',path,signal)});
   signal.throwIfAborted();
-  let bulk,bulkFailure,switching;
+  let bulk,bulkFailure;
   const bulkWaiters=new Set();
-  const bulkReady=connectResume({...options,signal,autoProbe:false,probeFallback:false,retryBootstrap:true,
+  const bulkReady=connectResume({...options,signal,autoProbe:false,probeFallback:false,retryBootstrap:true,runRTCRecovery,
     relayConnector:value=>connectNested({...value,parent:main}),
     prepareCarrier:(path,{signal})=>prepareRole('bulk',path,signal)}).then(link=>{
       if(closed){link.close();throw new Error('carrier group closed');}

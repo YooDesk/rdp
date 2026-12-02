@@ -54,13 +54,15 @@ test('keeps one yamux stream open across six simulated carrier replacements', as
         }
       });
     }
-    close() {
+    close(...args) {
+      this.closeArgs = args;
       this.readyState = 'closed';
     }
   }
   const paths = ['wss', 'stun', 'turn', 'wss', 'turn', 'stun', 'wss'];
   const stream = browser.mux.openStream();
   try {
+    let previous;
     for (const [index, path] of paths.entries()) {
       const left = new Channel();
       const right = new Channel();
@@ -69,6 +71,8 @@ test('keeps one yamux stream open across six simulated carrier replacements', as
       left.readyState = right.readyState = path === 'wss' ? 1 : 'open';
       connector.activate(index + 1, right);
       browser.activate(index + 1, left);
+      if (previous) assert.deepEqual(previous.channel.closeArgs, previous.path === 'wss' ? [1000, 'done'] : []);
+      previous = { channel: left, path };
       await stream.writeAsync(Uint8Array.of(index));
     }
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -207,6 +211,10 @@ test('bulk retries the lost first confirmation and binds one logical mux', async
     close() { this.readyState=3; }
   }
   const generations=[];
+  let blockWSS=false, closeRTCOnConfirm=true;
+  const recoveryWaiting=Promise.withResolvers(), releaseRecovery=Promise.withResolvers();
+  const turnWaiting=Promise.withResolvers(), releaseTurn=Promise.withResolvers();
+  let rtcRecoveries=0;
   async function dial({acceptCarrier},type,closeAfterConfirm=false) {
     const browser=new Channel(), server=new Channel();
     browser.peer=server;
@@ -228,10 +236,26 @@ test('bulk retries the lost first confirmation and binds one logical mux', async
     context:{origin:'https://example.test',pathPrefix:'/desk/webclient/',sessionID:'desk',generation:'1',
       capability:'desktop',targetID:'screen'},
     grant:'initial-grant',getGrant:async()=>generations.length>1?'renewed-grant':'initial-grant',
-    policy:{allowWSS:true},prepareCarrier:()=>({}),autoProbe:false,retryBootstrap:true,
+    policy:{allowWSS:true,allowTURN:true},prepareCarrier:path=>({path}),autoProbe:false,retryBootstrap:true,
     signal:AbortSignal.timeout(5000),
-    relayConnector:options=>dial(options,'websocket'),
-    rtcConnector:options=>dial(options,'host',true),
+    async relayConnector(options){
+      if(blockWSS)throw new Error('WSS unavailable');
+      return dial(options,'websocket');
+    },
+    async rtcConnector(options){
+      if(blockWSS&&!closeRTCOnConfirm&&options.path==='stun')throw new Error('direct network unavailable');
+      return dial(options,options.path==='turn'?'relay':'host',closeRTCOnConfirm);
+    },
+    async runRTCRecovery(attempt){
+      if(++rtcRecoveries===1){
+        recoveryWaiting.resolve();
+        await releaseRecovery.promise;
+      } else {
+        turnWaiting.resolve();
+        await releaseTurn.promise;
+      }
+      return attempt();
+    },
   });
   try {
     assert.deepEqual(generations,[1,2]);
@@ -241,6 +265,22 @@ test('bulk retries the lost first confirmation and binds one logical mux', async
     await new Promise(resolve=>setImmediate(resolve));
     assert.deepEqual(generations,[1,2,3,4]);
     assert.equal(link.path,'websocket');
+    assert.equal(link.attached,true);
+    assert.equal(binds,1);
+    blockWSS=true;
+    await assert.rejects(link.switchTo('stun'),/closed before activation/);
+    await recoveryWaiting.promise;
+    assert.deepEqual(generations,[1,2,3,4,5]);
+    assert.equal(link.attached,false);
+    closeRTCOnConfirm=false;
+    releaseRecovery.resolve();
+    await turnWaiting.promise;
+    assert.deepEqual(generations,[1,2,3,4,5]);
+    assert.equal(link.attached,false);
+    releaseTurn.resolve();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(generations,[1,2,3,4,5,9]);
+    assert.equal(link.path,'turn');
     assert.equal(link.attached,true);
     assert.equal(binds,1);
   }finally{link.close();connector.close();}
