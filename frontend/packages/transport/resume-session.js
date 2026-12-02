@@ -12,7 +12,7 @@ const turnRefreshRetryMs = 5000;
 export async function connectResumableSession({ context, grant, getGrant, prepareCarrier, policy, onProbeError, signal,
   initialRTCPath = 'stun', probeFallback = true, autoProbe = true,
   relayConnector = connectRelay, rtcConnector = connectRTC, retryBootstrap = false, retryRecovery = false, onSessionClose,
-  runRTCRecovery = attempt => attempt() }) {
+  onRecoveryFailed, runRTCRecovery = attempt => attempt() }) {
   validateContext(context);
   if (typeof prepareCarrier !== 'function' || policy?.allowWSS !== true)
     throw new TypeError('authorized WSS bootstrap required');
@@ -136,6 +136,12 @@ export async function connectResumableSession({ context, grant, getGrant, prepar
     }, delay);
   }
 
+  function failRecovery(error) {
+    session.close();
+    onRecoveryFailed?.();
+    if (error) onProbeError?.(error);
+  }
+
   function recover(_generation, reason) {
     clearTimeout(turnRefreshTimer);
     active?.close();
@@ -167,18 +173,14 @@ export async function connectResumableSession({ context, grant, getGrant, prepar
         }
         if (session.attached || outerSignal.aborted) return;
         if (!retryRecovery) {
-          session.close();
-          if (failure) onProbeError?.(failure);
+          failRecovery(failure);
           return;
         }
         await waitToRetry(delay);
         delay = Math.min(delay * 2, 5000);
       }
     }).catch(error => {
-      if (!outerSignal.aborted) {
-        session.close();
-        onProbeError?.(error);
-      }
+      if (!outerSignal.aborted) failRecovery(error);
     }).finally(() => {
       recovering = undefined;
       if (!session.attached && !outerSignal.aborted) recover();
@@ -247,6 +249,7 @@ export async function connectResumableSession({ context, grant, getGrant, prepar
     if (!lifetime.signal.aborted) onProbeError?.(error);
   });
   return {
+    resumable: true,
     mux: session.mux,
     leaseVersion,
     get path() { return activePath; },

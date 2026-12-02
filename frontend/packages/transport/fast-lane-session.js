@@ -88,6 +88,7 @@ export async function connectFastLaneSession(options,{
   const bulkWaiters=new Set();
   // Authorization allows one bulk mux. Keep it alive through repeated carrier outages.
   const bulkReady=connectResume({...options,signal,autoProbe:false,probeFallback:false,retryBootstrap:true,retryRecovery:true,runRTCRecovery,
+    onRecoveryFailed:undefined,
     relayConnector:value=>connectNested({...value,parent:main}),
     prepareCarrier:(path,{signal})=>prepareRole('bulk',path,signal)}).then(link=>{
       if(closed){link.close();throw new Error('carrier group closed');}
@@ -246,7 +247,7 @@ export async function connectFastLaneSession(options,{
       ()=>link.attached&&link.path===path&&link.carrierGeneration===generation);
   }
 
-  return {mode:'carrier-lanes.switch.v1',http,mux:main.mux,leaseVersion:main.leaseVersion,background,switchTransport,close,
+  return {mode:'carrier-lanes.switch.v1',resumable:true,http,mux:main.mux,leaseVersion:main.leaseVersion,background,switchTransport,close,
     onMediaChange(listener){
       if(typeof listener!=='function')throw new TypeError('media listener required');
       if(closed)throw new Error('carrier group closed');

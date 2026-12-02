@@ -169,6 +169,7 @@ export async function connectViewer(productID, recovery) {
   };
   addEventListener('pagehide', leaving, { once: true });
   const failed = async () => {
+    if (closed) return;
     for (const frame of removers.keys()) {
       frame.document.documentElement.dataset.transportState = 'closed';
       frame.document.dispatchEvent(new frame.Event('access-expired'));
@@ -341,6 +342,7 @@ export async function connectViewer(productID, recovery) {
           sendCandidate:candidate=>control.sendCandidate(candidate),exchangeOffer:(offer,options)=>control.exchangeOffer(offer,options)};
         link=await connectFastLaneSession({...approved,capabilities,policy:created.policy,signal:abort.signal,signaling,
           getGrant:async()=>authorized.grant,
+          onRecoveryFailed:failed,
           onProbeError(error){probeEvents.push({at:new Date().toISOString(),event:'ice_probe_failed',error:error.name});if(probeEvents.length>20)probeEvents.shift();},
           async prepareICE(path,{signal}) {
             const ice=await control.requestCarrierICE(path,{signal,timeoutMs:23000});
@@ -383,6 +385,7 @@ export async function connectViewer(productID, recovery) {
           grant: authorized.grant,
           signal: abort.signal,
           policy: created.policy,
+          onRecoveryFailed: failed,
           onProbeError(error) {
             probeEvents.push({ at: new Date().toISOString(), event: 'ice_probe_failed', error: error.name });
             if (probeEvents.length > 20) probeEvents.shift();

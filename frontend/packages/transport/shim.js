@@ -41,6 +41,7 @@ export function installShim(link, { global = globalThis } = {}) {
   }
   Object.setPrototypeOf(ScopedWebSocket, NativeWebSocket);
   Object.defineProperty(ScopedWebSocket, 'mediaAvailable', {get: () => link.mediaAvailable === true});
+  Object.defineProperty(ScopedWebSocket, 'resumable', {value: link.resumable === true});
   Object.defineProperty(ScopedWebSocket, 'mediaResetFence', {value:1});
   Object.defineProperty(ScopedWebSocket, 'mediaVersion', {get: () => link.mediaVersion || 1});
   Object.defineProperty(ScopedWebSocket, 'mediaGeneration', {get: () => link.mediaGeneration || 0});
