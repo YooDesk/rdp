@@ -86,7 +86,8 @@ export async function connectFastLaneSession(options,{
   signal.throwIfAborted();
   let bulk,bulkFailure;
   const bulkWaiters=new Set();
-  const bulkReady=connectResume({...options,signal,autoProbe:false,probeFallback:false,retryBootstrap:true,runRTCRecovery,
+  // Authorization allows one bulk mux. Keep it alive through repeated carrier outages.
+  const bulkReady=connectResume({...options,signal,autoProbe:false,probeFallback:false,retryBootstrap:true,retryRecovery:true,runRTCRecovery,
     relayConnector:value=>connectNested({...value,parent:main}),
     prepareCarrier:(path,{signal})=>prepareRole('bulk',path,signal)}).then(link=>{
       if(closed){link.close();throw new Error('carrier group closed');}

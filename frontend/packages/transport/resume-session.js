@@ -11,7 +11,7 @@ const turnRefreshRetryMs = 5000;
 
 export async function connectResumableSession({ context, grant, getGrant, prepareCarrier, policy, onProbeError, signal,
   initialRTCPath = 'stun', probeFallback = true, autoProbe = true,
-  relayConnector = connectRelay, rtcConnector = connectRTC, retryBootstrap = false, onSessionClose,
+  relayConnector = connectRelay, rtcConnector = connectRTC, retryBootstrap = false, retryRecovery = false, onSessionClose,
   runRTCRecovery = attempt => attempt() }) {
   validateContext(context);
   if (typeof prepareCarrier !== 'function' || policy?.allowWSS !== true)
@@ -151,20 +151,28 @@ export async function connectResumableSession({ context, grant, getGrant, prepar
       }
       const paths = ['websocket', 'websocket', 'stun', ...(policy.allowTURN === true ? ['turn'] : [])];
       let failure;
-      for (const path of paths) {
-        if (session.attached || outerSignal.aborted) return;
-        try {
-          if (path === 'websocket') await switchTo(path);
-          else await runRTCRecovery(() => {
-            if (!session.attached && !outerSignal.aborted) return switchTo(path);
-          });
-        } catch (error) {
-          failure = error;
+      let delay = 250;
+      while (!session.attached && !outerSignal.aborted) {
+        await pending?.catch(() => {});
+        for (const path of paths) {
+          if (session.attached || outerSignal.aborted) return;
+          try {
+            if (path === 'websocket') await switchTo(path);
+            else await runRTCRecovery(() => {
+              if (!session.attached && !outerSignal.aborted) return switchTo(path);
+            });
+          } catch (error) {
+            failure = error;
+          }
         }
-      }
-      if (!session.attached && !outerSignal.aborted) {
-        session.close();
-        if (failure) onProbeError?.(failure);
+        if (session.attached || outerSignal.aborted) return;
+        if (!retryRecovery) {
+          session.close();
+          if (failure) onProbeError?.(failure);
+          return;
+        }
+        await waitToRetry(delay);
+        delay = Math.min(delay * 2, 5000);
       }
     }).catch(error => {
       if (!outerSignal.aborted) {
@@ -179,6 +187,19 @@ export async function connectResumableSession({ context, grant, getGrant, prepar
 
   outerSignal.addEventListener('abort', session.close, { once: true });
 
+  function waitToRetry(delay) {
+    if (outerSignal.aborted) return Promise.resolve();
+    return new Promise(resolve => {
+      const finish = () => {
+        clearTimeout(timer);
+        outerSignal.removeEventListener('abort', finish);
+        resolve();
+      };
+      const timer = setTimeout(finish, jitterDelay(delay));
+      outerSignal.addEventListener('abort', finish, {once:true});
+    });
+  }
+
   async function bootstrap() {
     let delay = 250;
     while (!session.attached) {
@@ -188,15 +209,7 @@ export async function connectResumableSession({ context, grant, getGrant, prepar
       } catch (error) {
         if (!retryBootstrap) throw error;
         outerSignal.throwIfAborted();
-        await new Promise(resolve => {
-          const finish = () => {
-            clearTimeout(timer);
-            outerSignal.removeEventListener('abort', finish);
-            resolve();
-          };
-          const timer = setTimeout(finish, jitterDelay(delay));
-          outerSignal.addEventListener('abort', finish, {once:true});
-        });
+        await waitToRetry(delay);
         delay = Math.min(delay * 2, 5000);
       }
     }

@@ -191,11 +191,20 @@ test('WSS watchdog ignores idle time and retires an open carrier after ACK stops
   session.close();
 });
 
-test('bulk retries the lost first confirmation and binds one logical mux', async () => {
+test('bulk retries lost confirmation and exhausted recovery without rebinding its mux', async () => {
   const connector=resumableMux({client:false});
-  let binds=0;
+  let streams=0;
+  let fileBytes='';
+  const receivedFile=Promise.withResolvers();
   connector.mux.onStream=stream=>{
-    binds++;
+    if(++streams>1){
+      stream.onData=bytes=>{
+        fileBytes+=new TextDecoder().decode(bytes);
+        stream.consume(bytes.length);
+        receivedFile.resolve();
+      };
+      return;
+    }
     stream.onData=bytes=>{
       assert.equal(JSON.parse(new TextDecoder().decode(bytes.subarray(8))).grant,'renewed-grant');
       stream.consume(bytes.length);
@@ -214,6 +223,8 @@ test('bulk retries the lost first confirmation and binds one logical mux', async
   let blockWSS=false, closeRTCOnConfirm=true;
   const recoveryWaiting=Promise.withResolvers(), releaseRecovery=Promise.withResolvers();
   const turnWaiting=Promise.withResolvers(), releaseTurn=Promise.withResolvers();
+  const retryWaiting=Promise.withResolvers(), releaseRetry=Promise.withResolvers();
+  const recovered=Promise.withResolvers();
   let rtcRecoveries=0;
   async function dial({acceptCarrier},type,closeAfterConfirm=false) {
     const browser=new Channel(), server=new Channel();
@@ -236,14 +247,22 @@ test('bulk retries the lost first confirmation and binds one logical mux', async
     context:{origin:'https://example.test',pathPrefix:'/desk/webclient/',sessionID:'desk',generation:'1',
       capability:'desktop',targetID:'screen'},
     grant:'initial-grant',getGrant:async()=>generations.length>1?'renewed-grant':'initial-grant',
-    policy:{allowWSS:true,allowTURN:true},prepareCarrier:path=>({path}),autoProbe:false,retryBootstrap:true,
+    policy:{allowWSS:true,allowTURN:true},prepareCarrier:path=>({path}),autoProbe:false,retryBootstrap:true,retryRecovery:true,
     signal:AbortSignal.timeout(5000),
     async relayConnector(options){
-      if(blockWSS)throw new Error('WSS unavailable');
-      return dial(options,'websocket');
+      if(blockWSS) {
+        if(rtcRecoveries===2) {
+          retryWaiting.resolve();
+          await releaseRetry.promise;
+        }
+        if(blockWSS)throw new Error('WSS unavailable');
+      }
+      const carrier=await dial(options,'websocket');
+      if(rtcRecoveries===2)setImmediate(recovered.resolve);
+      return carrier;
     },
     async rtcConnector(options){
-      if(blockWSS&&!closeRTCOnConfirm&&options.path==='stun')throw new Error('direct network unavailable');
+      if(blockWSS&&!closeRTCOnConfirm)throw new Error('RTC unavailable');
       return dial(options,options.path==='turn'?'relay':'host',closeRTCOnConfirm);
     },
     async runRTCRecovery(attempt){
@@ -259,14 +278,14 @@ test('bulk retries the lost first confirmation and binds one logical mux', async
   });
   try {
     assert.deepEqual(generations,[1,2]);
-    assert.equal(binds,1);
+    assert.equal(streams,1);
     assert.equal(link.leaseVersion,'1');
     await assert.rejects(link.switchTo('stun'),/closed before activation/);
     await new Promise(resolve=>setImmediate(resolve));
     assert.deepEqual(generations,[1,2,3,4]);
     assert.equal(link.path,'websocket');
     assert.equal(link.attached,true);
-    assert.equal(binds,1);
+    assert.equal(streams,1);
     blockWSS=true;
     await assert.rejects(link.switchTo('stun'),/closed before activation/);
     await recoveryWaiting.promise;
@@ -278,10 +297,17 @@ test('bulk retries the lost first confirmation and binds one logical mux', async
     assert.deepEqual(generations,[1,2,3,4,5]);
     assert.equal(link.attached,false);
     releaseTurn.resolve();
-    await new Promise(resolve=>setImmediate(resolve));
-    assert.deepEqual(generations,[1,2,3,4,5,9]);
-    assert.equal(link.path,'turn');
+    await retryWaiting.promise;
+    assert.equal(link.mux.closed,false);
+    const file=link.mux.openStream();
+    const sent=file.writeAsync(new TextEncoder().encode('pending file bytes'));
+    blockWSS=false;
+    releaseRetry.resolve();
+    await Promise.all([recovered.promise,sent,receivedFile.promise]);
+    assert.equal(fileBytes,'pending file bytes');
+    assert.deepEqual(generations,[1,2,3,4,5,10]);
+    assert.equal(link.path,'websocket');
     assert.equal(link.attached,true);
-    assert.equal(binds,1);
+    assert.equal(streams,2);
   }finally{link.close();connector.close();}
 });
