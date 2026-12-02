@@ -14,9 +14,11 @@ export async function negotiateSession({
   timeoutMs = 15000,
   fetchImpl = globalThis.fetch,
   carrierLanes = false,
+  carrierSwitch = false,
 }) {
   const base = new URL(origin);
-  if (typeof carrierLanes !== 'boolean' || (carrierLanes && !['stun','turn'].includes(path)))
+  if (typeof carrierSwitch!=='boolean' || carrierSwitch && (!carrierLanes||path!=='resume') ||
+      typeof carrierLanes !== 'boolean' || (carrierLanes && !carrierSwitch && !['stun','turn'].includes(path)))
     throw new TypeError('carrier lanes require an explicit RTC negotiation');
   if (
     base.protocol !== 'https:' ||
@@ -29,7 +31,7 @@ export async function negotiateSession({
     !/^[1-9][0-9]{0,19}$/.test(session.negotiation_generation) ||
     typeof session.lease_version !== 'string' ||
     !/^[1-9][0-9]{0,18}$/.test(session.lease_version) ||
-    !['stun', 'turn', 'websocket'].includes(path) ||
+    !['stun', 'turn', 'websocket', 'resume'].includes(path) ||
     typeof csrfToken !== 'string' ||
     !/^[A-Za-z0-9_-]{16,128}$/.test(csrfToken) ||
     typeof requestID !== 'string' ||
@@ -62,7 +64,7 @@ export async function negotiateSession({
           'Content-Type': 'application/json',
           'X-CSRF-Token': csrfToken,
           'X-Request-ID': requestID,
-          ...(carrierLanes ? {'X-Raccess-Transport-Features':'carrier-lanes.v1'} : {}),
+          ...(carrierLanes ? {'X-Raccess-Transport-Features':carrierSwitch?'carrier-lanes.switch.v1':'carrier-lanes.v1'} : {}),
         },
         body: JSON.stringify({
           expected_negotiation_generation: original.negotiation_generation,
@@ -77,7 +79,8 @@ export async function negotiateSession({
         const failure = await response.json().catch(() => null);
         if (failure?.v === 2 && failure.error?.code === 'remote_negotiation_interrupted')
           throw new NegotiationInterrupted('session negotiation interrupted');
-        if (path !== 'websocket' && failure?.v === 2 && failure.error?.code === 'remote_path_unavailable')
+        if (path !== 'websocket' && failure?.v === 2 && (failure.error?.code === 'remote_path_unavailable' ||
+          carrierSwitch && failure.error?.code==='carrier_lanes_unavailable'))
           throw new ConnectivityError('negotiated path unavailable');
       }
       throw new Error(`session negotiation rejected (${response.status})`);

@@ -4,12 +4,14 @@ import { connectRelay } from './relay.js';
 import { resumableMux } from './resume-mux.js';
 import { connectRTC, ConnectivityError } from './rtc.js';
 import { openMediaSocket } from './media-socket.js';
+import { jitterDelay } from './drain-poller.js';
 
 const turnRefreshLeadMs = 75000;
 const turnRefreshRetryMs = 5000;
 
 export async function connectResumableSession({ context, grant, prepareCarrier, policy, onProbeError, signal,
-  initialRTCPath = 'stun', probeFallback = true }) {
+  initialRTCPath = 'stun', probeFallback = true, autoProbe = true,
+  relayConnector = connectRelay, rtcConnector = connectRTC }) {
   validateContext(context);
   if (typeof prepareCarrier !== 'function' || policy?.allowWSS !== true)
     throw new TypeError('authorized WSS bootstrap required');
@@ -63,10 +65,12 @@ export async function connectResumableSession({ context, grant, prepareCarrier, 
     const signal = AbortSignal.any([outerSignal, deadline]);
     signal.throwIfAborted();
     const next = ++generation;
-    const dial = path === 'websocket' ? connectRelay : connectRTC;
+    const dial = path === 'websocket' ? relayConnector : rtcConnector;
     let selectedPath = path;
     let turnExpiry;
+    let preparedStage;
     const replacement = await Promise.resolve(prepareCarrier(path, { generation: next, context, signal })).then((approved) => {
+      preparedStage=approved;
       signal.throwIfAborted();
       turnExpiry = approved.turnCredentialExpiresAt;
       if (previousTurnExpiry !== undefined && (!Number.isFinite(turnExpiry) || turnExpiry <= previousTurnExpiry))
@@ -79,6 +83,8 @@ export async function connectResumableSession({ context, grant, prepareCarrier, 
         },
         signal,
         context,
+        // The RTC handshake must share the authorized outer TURN budget;
+        // its default 15s would otherwise expire a still-live 35s attempt.
         timeoutMs: ['turn', 'mixed'].includes(path) ? 35000 : undefined,
         async acceptCarrier(channel, selectedPair) {
           const pair = await selectedPair();
@@ -93,7 +99,7 @@ export async function connectResumableSession({ context, grant, prepareCarrier, 
       if (path === 'stun' && deadline.aborted && !outerSignal.aborted && error === deadline.reason)
         throw new ConnectivityError('direct WebRTC probe deadline exceeded');
       throw error;
-    });
+    }).finally(()=>preparedStage?.disposeCarrier?.());
     if (outerSignal.aborted) {
       replacement.close();
       outerSignal.throwIfAborted();
@@ -110,7 +116,7 @@ export async function connectResumableSession({ context, grant, prepareCarrier, 
   function scheduleTURNRefresh(carrier, expiry, retry = false) {
     const remaining = expiry - Date.now();
     if (remaining <= 0 || outerSignal.aborted || active !== carrier || !session.attached) return;
-    const delay = retry ? Math.min(turnRefreshRetryMs, remaining) : Math.max(0, remaining - turnRefreshLeadMs);
+    const delay = retry ? Math.min(jitterDelay(turnRefreshRetryMs), remaining) : Math.max(0, remaining - turnRefreshLeadMs);
     turnRefreshTimer = setTimeout(async () => {
       if (expiry <= Date.now() || outerSignal.aborted || active !== carrier || !session.attached) return;
       if (!pending && !recovering) {
@@ -177,7 +183,7 @@ export async function connectResumableSession({ context, grant, prepareCarrier, 
       else throw error;
     }
   };
-  const background = probe().catch((error) => {
+  const background = (autoProbe ? probe() : Promise.resolve()).catch((error) => {
     if (!lifetime.signal.aborted) onProbeError?.(error);
   });
   return {

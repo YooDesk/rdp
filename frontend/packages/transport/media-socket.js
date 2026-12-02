@@ -8,6 +8,10 @@ const DECODE_RECOVERY_MS = 3000;
 // Reserve reliable reopening time after a sustained decoded-output stall.
 const DECODE_STALL_MS = 3500, MIN_FENCED_RECOVERY_MS = 500;
 const MAX_DECODE_STALL_MS = 5000;
+const MEDIA_FAILURE_REASONS = new Set(['media channel closed','media channel failed','media capability closed',
+  'media capability failed','media peer closed','media ready peer mismatch','media announcement before binding',
+  'unbound media payload','media envelope scope','media decoded progress deadline exceeded',
+  'media ready deadline exceeded','media bind deadline exceeded']);
 
 // 原可靠 Socket 只收可靠消息，完整媒体帧由独立 parser 验证后交付。
 export class RemoteMediaSocket extends RemoteSocket {
@@ -16,6 +20,7 @@ export class RemoteMediaSocket extends RemoteSocket {
     super(http, input, [protocol, ...protocols.filter(p => p !== MEDIA_WS_PROTOCOL && p !== V2_PROTOCOL)], {maxLength: MEDIA_FRAME});
     this.mediaProtocol = protocol;
     this.mediaPeer = peer;
+    this.mediaCarrierGeneration = peer.carrierGeneration || 0;
     this.mediaEpoch = 0;
     this._recoveryEpoch = 0;
     this.media = true;
@@ -155,7 +160,14 @@ export class RemoteMediaSocket extends RemoteSocket {
 
   discardMedia(beforeEpoch) { this._mediaBinding?.discard(beforeEpoch); }
 
+  _fail(error) {
+    this.mediaFailureReason ||= MEDIA_FAILURE_REASONS.has(error?.message) ? error.message :
+      error?.name === 'TypeError' ? 'media_protocol_error' : 'media_transport_error';
+    super._fail(error);
+  }
+
   _finish(code, reason, wasClean) {
+    if (!this._finished) this.mediaFailureReason ||= 'reliable_stream_closed';
     clearTimeout(this._mediaDeadline); clearTimeout(this._gapTimer);
     clearTimeout(this._decodeRecoveryTimer); this._decodeRecoveryTimer = undefined;
     this._decodeRecoveryHardDeadline = undefined;

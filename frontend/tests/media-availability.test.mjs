@@ -3,6 +3,16 @@ import assert from 'node:assert/strict';
 import {connectPreferred} from '../packages/transport/preferred.js';
 import {installShim} from '../packages/transport/shim.js';
 
+test('shim forwards media readiness and unsubscribes when removed',()=>{
+  let notify,removed=0,events=0;
+  const global=Object.assign(new EventTarget(),{WebSocket:class {},fetch(){},Event});
+  global.addEventListener('transportmediachange',()=>events++);
+  const link={http:{context:{origin:'https://device.example',pathPrefix:'/desk/'}},
+    onMediaChange(listener){notify=listener;return ()=>{removed++;notify=null;};}};
+  const remove=installShim(link,{global});notify();assert.equal(events,1);
+  remove();assert.equal(removed,1);assert.equal(notify,null);
+});
+
 test('late Native media capability remains live through transport selection and the iframe shim',async()=>{
   let available=false;
   const context={origin:'https://device.example',pathPrefix:'/desk/webclient/',sessionID:'session',capability:'desk',targetID:'local',generation:'1'};

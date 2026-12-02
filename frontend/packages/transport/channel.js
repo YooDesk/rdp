@@ -73,7 +73,8 @@ export function dataChannelMux(channel, closeTransport) {
         throw error;
       }
     },
-    { maxFrameBody: DC_MAX_FRAME_BODY, autoConsume: false, maxStreams: 256, maxSendQueue: 262144, acknowledgedUploads: true },
+    { maxFrameBody: DC_MAX_FRAME_BODY, autoConsume: false, maxStreams: 256, maxSendQueue: 262144,
+      acknowledgedUploads: true },
   );
   const receive = (event) => {
     if (!(event.data instanceof ArrayBuffer) || event.data.byteLength > 16384) {
@@ -109,7 +110,8 @@ export async function bindMux(mux, grant) {
   if (typeof grant !== 'string' || !grant.length) throw new TypeError('session grant required');
   const control = mux.openStream();
   const ready = new Promise((resolve, reject) => {
-    let buffer = new Uint8Array(0);
+    let buffer = new Uint8Array(16392);
+    let received = 0;
     let bound = false;
     control.onClose = () => {
       reject(new Error('session binding closed'));
@@ -118,21 +120,20 @@ export async function bindMux(mux, grant) {
     control.onData = (bytes) => {
       try {
         if (bound) throw new TypeError('unsupported session control message');
-        if (buffer.length + bytes.length > 16392) throw new RangeError('bind response too large');
-        const combined = new Uint8Array(buffer.length + bytes.length);
-        combined.set(buffer);
-        combined.set(bytes, buffer.length);
-        buffer = combined;
+        if (received + bytes.length > buffer.length)
+          throw new RangeError('bind response too large');
+        buffer.set(bytes, received);
+        received += bytes.length;
         control.consume(bytes.length);
-        if (buffer.length < 8) return;
+        if (received < 8) return;
         if (new TextDecoder().decode(buffer.subarray(0, 4)) !== 'RAX2')
           throw new TypeError('invalid bind response version');
         const length = new DataView(buffer.buffer, buffer.byteOffset).getUint32(4);
         if (length < 1 || length > 16384) throw new RangeError('invalid bind response size');
-        if (buffer.length < 8 + length) return;
-        if (buffer.length !== 8 + length) throw new TypeError('trailing bind response bytes');
+        if (received < 8 + length) return;
+        if (received !== 8 + length) throw new TypeError('trailing bind response bytes');
         const result = JSON.parse(
-          new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(8)),
+          new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(8, received)),
         );
         if (
           result.kind !== 'bind_result' ||

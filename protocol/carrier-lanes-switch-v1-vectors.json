@@ -1,0 +1,10 @@
+{
+  "cases": [
+    {"name":"bulk","valid":true,"header":{"kind":"carrier_lane_v1","session_id":"session","negotiation_generation":"1","role":"bulk"}},
+    {"name":"interactive-cross-role","valid":false,"header":{"kind":"carrier_lane_v1","session_id":"session","negotiation_generation":"1","role":"interactive"}},
+    {"name":"media-cross-role","valid":false,"header":{"kind":"carrier_lane_v1","session_id":"session","negotiation_generation":"1","role":"media"}},
+    {"name":"leading-zero","valid":false,"header":{"kind":"carrier_lane_v1","session_id":"session","negotiation_generation":"01","role":"bulk"}},
+    {"name":"extra-target","valid":false,"header":{"kind":"carrier_lane_v1","session_id":"session","negotiation_generation":"1","role":"bulk","target_id":"other"}},
+    {"name":"empty-session","valid":false,"header":{"kind":"carrier_lane_v1","session_id":"","negotiation_generation":"1","role":"bulk"}}
+  ]
+}

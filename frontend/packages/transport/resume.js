@@ -1,7 +1,8 @@
 const headerSize = 11;
 const payloadLimit = 16384 - headerSize;
 const windowSize = 262144;
-const maxWindowSize = 4 * 1024 * 1024;
+// Keep bulk replay from delaying live media behind several MiB on a switch.
+const maxWindowSize = 1024 * 1024;
 let spareWindow = 32 * 1024 * 1024;
 
 function encode(type, offset, payload) {
@@ -41,6 +42,7 @@ export function carrierDecoder(receive) {
 export class ResumableCarrier {
   #carrier;
   #pending = [];
+  #head = 0;
   #written = 0;
   #sent = 0;
   #acked = 0;
@@ -53,9 +55,9 @@ export class ResumableCarrier {
     this.writable = writable;
   }
 
-  attach(send) {
+  attach(send, { canSend = () => true } = {}) {
     if (this.#closed) throw new Error('logical carrier closed');
-    const carrier = { send, cursor: this.#acked, ack: -1 };
+    const carrier = { send, canSend, cursor: this.#acked, index: this.#head, ack: -1 };
     this.#carrier = carrier;
     return {
       flush: () => this.#flush(carrier),
@@ -69,13 +71,7 @@ export class ResumableCarrier {
 
   write(bytes, reserve = 0) {
     const end = this.#written + bytes.length;
-    if (this.#closed) return false;
-    if (this.#written - this.#acked >= windowSize / 2) {
-      const growth = Math.min(spareWindow, maxWindowSize - windowSize - this.#borrowed);
-      this.#borrowed += growth;
-      spareWindow -= growth;
-    }
-    if (end - this.#acked > windowSize + this.#borrowed - reserve) return false;
+    if (!this.canWrite(bytes.length, reserve)) return false;
     if (!Number.isSafeInteger(end)) throw new RangeError('carrier offset exhausted');
     for (let start = 0; start < bytes.length; start += payloadLimit) {
       const payload = bytes.slice(start, start + payloadLimit);
@@ -86,10 +82,21 @@ export class ResumableCarrier {
     return true;
   }
 
+  canWrite(size, reserve = 0) {
+    if (this.#closed) return false;
+    if (this.#written - this.#acked >= windowSize / 2) {
+      const growth = Math.min(spareWindow, maxWindowSize - windowSize - this.#borrowed);
+      this.#borrowed += growth;
+      spareWindow -= growth;
+    }
+    return size <= windowSize + this.#borrowed - (this.#written - this.#acked) - reserve;
+  }
+
   close() {
     this.#closed = true;
     this.#carrier = undefined;
     this.#pending = [];
+    this.#head = 0;
     this.#releaseWindow();
   }
 
@@ -101,16 +108,20 @@ export class ResumableCarrier {
   #flush(carrier) {
     if (this.#carrier !== carrier) return;
     if (carrier.ack !== this.#received) {
+      if (!carrier.canSend(headerSize)) return;
       if (!carrier.send(encode(1, this.#received))) return;
       carrier.ack = this.#received;
     }
-    for (const { offset, payload } of this.#pending) {
+    while (carrier.index < this.#pending.length) {
+      const { offset, payload } = this.#pending[carrier.index];
       const end = offset + payload.length;
       const start = Math.max(offset, carrier.cursor, this.#acked);
-      if (start >= end) continue;
+      if (start >= end) { carrier.index++; continue; }
+      if (!carrier.canSend(headerSize + end - start)) return;
       if (!carrier.send(encode(0, start, payload.subarray(start - offset)))) return;
       carrier.cursor = end;
       this.#sent = Math.max(this.#sent, end);
+      carrier.index++;
     }
   }
 
@@ -128,8 +139,19 @@ export class ResumableCarrier {
         throw new RangeError('invalid carrier acknowledgment');
       if (offset <= this.#acked) return;
       this.#acked = offset;
-      const remaining = this.#pending.findIndex(({ offset, payload }) => offset + payload.length > this.#acked);
-      this.#pending = remaining < 0 ? [] : this.#pending.slice(remaining);
+      while (this.#head < this.#pending.length) {
+        const { offset, payload } = this.#pending[this.#head];
+        if (offset + payload.length > this.#acked) break;
+        this.#pending[this.#head++] = undefined;
+      }
+      // A new carrier can receive an ACK for bytes sent on its predecessor
+      // before replay reaches them. Never replay the released prefix.
+      carrier.index = Math.max(carrier.index, this.#head);
+      if (this.#head === this.#pending.length || this.#head >= 1024 && this.#head * 2 >= this.#pending.length) {
+        this.#pending = this.#pending.slice(this.#head);
+        carrier.index = Math.max(0, carrier.index - this.#head);
+        this.#head = 0;
+      }
       if (!this.#pending.length) this.#releaseWindow();
       this.#flush(carrier);
       this.writable();

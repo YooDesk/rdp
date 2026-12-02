@@ -1,5 +1,7 @@
 import { mediaProfile } from './media-profile.js';
+import { rememberViewerDevice } from './viewer-entry.js';
 import { viewerDefaults } from './viewer-defaults.js';
+import {connectFastLaneSession} from './fast-lane-session.js';
 import { connectPreferredControl } from './preferred-control.js';
 import { NegotiationInterrupted, negotiateSession } from './negotiation.js';
 import { releaseSession } from './release.js';
@@ -90,6 +92,7 @@ async function connectDeskEntry(productID) {
       } catch (error) {
         if (!(error instanceof NegotiationInterrupted) || !error.deskScope || attempt >= 10) throw error;
         scope ||= error.deskScope;
+        if(error.deskScope.legacyTransport){scope.legacyTransport=true;scope.path='resume';}
       }
     }
   } finally {
@@ -102,8 +105,11 @@ async function connectDeskEntry(productID) {
 export async function connectViewer(productID, recovery) {
   if (!/^[a-z][a-z0-9-]{0,31}$/.test(productID)) throw new TypeError('invalid product');
   const origin = location.origin;
-  const {carrierLanes, mediaRecoveryProfile, requestedPath} = viewerDefaults(productID, location.search, location.pathname);
+  const defaults=viewerDefaults(productID, location.search, location.pathname);
+  const {carrierLanes, mediaRecoveryProfile, requestedPath} = recovery?.legacyTransport?
+    {...defaults,carrierLanes:false,requestedPath:'resume'}:defaults;
   const selectedMediaProfile = mediaProfile(mediaRecoveryProfile);
+  const fastLanes=carrierLanes && requestedPath===undefined;
   if (carrierLanes && ((requestedPath !== undefined && !['stun','turn'].includes(requestedPath)) || selectedMediaProfile.version !== 2))
     throw new TypeError('carrier lanes require RTC and dependency2');
   if (requestedPath !== undefined && !['stun', 'turn', 'websocket', 'resume'].includes(requestedPath))
@@ -137,6 +143,7 @@ export async function connectViewer(productID, recovery) {
   const deskScope = () => ({
     deviceID: authorized.device_id, capability: authorized.capability,
     targetID: authorized.target_id, path: requestedPath, nativeFetch, NativeWebSocket,
+    ...(recovery?.legacyTransport ? {legacyTransport:true} : {}),
   });
   const abort = new AbortController();
   const removers = new Map();
@@ -256,6 +263,7 @@ export async function connectViewer(productID, recovery) {
           session: authorized,
           path,
           carrierLanes: carrierLanes && path !== 'websocket',
+          carrierSwitch: fastLanes && path==='resume',
           requestID: crypto.randomUUID(),
           signal: budget.signal,
           timeoutMs: budget.remaining(),
@@ -317,7 +325,41 @@ export async function connectViewer(productID, recovery) {
         });
       },
     };
-    if (requestedPath === 'resume') {
+    if (fastLanes) {
+      if(created.policy.allowWSS!==true)throw new Error('viewer WSS policy denied');
+      const budget={signal:selection.signal,remaining:()=>Math.max(1,Math.ceil(selectionDeadline-performance.now()))};
+      const approved=await selection.prepare('resume',budget);
+      const socket=await selection.openSignal(approved,budget);
+      const control=new SignalControl(socket,{connectionGeneration:approved.connectionGeneration,
+        sessionID:approved.context.sessionID,negotiationGeneration:approved.context.generation,carrierLanes:true});
+      try {
+        const capabilities=await control.waitForLaneFeatures({signal:budget.signal,timeoutMs:budget.remaining()});
+        if(!capabilities.includes('carrier-lanes.switch.v1'))throw new TypeError('switchable Native capability missing');
+        maintain(control,approved.session);
+        await control.requestRelay({signal:budget.signal,timeoutMs:budget.remaining()});
+        const signaling={onClose:listener=>control.onClose(listener),onCandidate:listener=>control.onCandidate(listener),
+          sendCandidate:candidate=>control.sendCandidate(candidate),exchangeOffer:(offer,options)=>control.exchangeOffer(offer,options)};
+        link=await connectFastLaneSession({...approved,capabilities,policy:created.policy,signal:abort.signal,signaling,
+          getGrant:async()=>authorized.grant,
+          onProbeError(error){probeEvents.push({at:new Date().toISOString(),event:'ice_probe_failed',error:error.name});if(probeEvents.length>20)probeEvents.shift();},
+          async prepareICE(path,{signal}) {
+            const ice=await control.requestCarrierICE(path,{signal,timeoutMs:23000});
+            if(!ice)throw new ConnectivityError('candidate ICE unavailable');
+            const turn=path==='turn';
+            if(ice.ice_transport_policy!==(turn?'relay':'all') || ice.ice_servers.some(server=>{
+              const relay=server.urls.every(url=>/^turns?:/.test(url)),direct=server.urls.every(url=>/^stuns?:/.test(url));
+              return !server.urls.length || (relay?!turn||!server.username||!server.credential:turn||!direct||server.username||server.credential);
+            }))throw new Error('unauthorized candidate ICE configuration');
+            const expiries=ice.ice_servers.filter(server=>server.username).map(server=>Date.parse(server.credential_expires_at));
+            return {turnCredentialExpiresAt:expiries.length?Math.min(...expiries):undefined,
+              configuration:{iceTransportPolicy:ice.ice_transport_policy,iceServers:ice.ice_servers.map(({urls,username,credential})=>({urls,...(username?{username,credential}:{})}))}};
+          },
+        });
+        Object.defineProperty(link,'signalControl',{value:control});
+        const stop=link.close;link.close=async()=>{stop();try{await approved.dispose();}finally{control.close();}};
+        control.onClose(()=>{void failed();});
+      }catch(error){control.close();await approved.dispose().catch(()=>{});throw error;}
+    } else if (requestedPath === 'resume') {
       if (created.policy.allowWSS !== true) throw new Error('viewer WSS policy denied');
       const budget = {
         signal: selection.signal,
@@ -403,11 +445,7 @@ export async function connectViewer(productID, recovery) {
     maintain(link.signalControl, authorized);
     // Keep a non-secret device selector in the navigation entry. Reload must create
     // a fresh resource authorization instead of racing the old generation's release.
-    if (window.parent === window && location.pathname.endsWith('/desk/')) {
-      const entry = new URL(location.href);
-      entry.searchParams.set('device_id', authorized.device_id);
-      history.replaceState(history.state, '', entry.pathname + entry.search + entry.hash);
-    }
+    rememberViewerDevice(productID, authorized.device_id);
 
     let pairPath = link.path;
     let pair = await link.selectedPair();
@@ -428,10 +466,12 @@ export async function connectViewer(productID, recovery) {
         pair = currentPair;
         pairPath = path;
         return { path, pair: currentPair, channel: describeTransport(path, currentPair),
+          ...(link.mode?{mode:link.mode}:{}),
           ...(link.selectedPairs ? {lanes:await link.selectedPairs()} : {}),
           attempts: state.attempts, probeEvents: probeEvents.map((event) => ({ ...event })) };
       },
       ...(requestedPath === 'resume' ? { switchTransport: link.switchTo } : {}),
+      ...(typeof link.switchTransport==='function'?{switchTransport:link.switchTransport,background:link.background}:{}),
       // Only the top-level Desk owns this grant. Re-enter the normal device
       // launch route after a connector restart; never reuse the old grant.
       async reconnect(signal) {
@@ -441,7 +481,13 @@ export async function connectViewer(productID, recovery) {
         await close();
         signal?.throwIfAborted();
         await refreshDeskEntry(scope, signal);
-        const replacement = connectViewer(productID, scope);
+        const replacement = connectViewer(productID, scope).catch(async error=>{
+          if (!(error instanceof NegotiationInterrupted) || !error.deskScope?.legacyTransport || scope.legacyTransport) throw error;
+          scope.legacyTransport=true;scope.path='resume';
+          signal?.throwIfAborted();
+          await refreshDeskEntry(scope,signal);
+          return connectViewer(productID,scope);
+        });
         const next = await replacement;
         if (signal?.aborted) {
           await next.close();
@@ -474,9 +520,14 @@ export async function connectViewer(productID, recovery) {
       close,
     };
   } catch (error) {
+    let failure=error;
+    if(fastLanes && error instanceof ConnectivityError && error.message==='negotiated path unavailable'){
+      failure=new NegotiationInterrupted('switchable carrier unsupported');
+      failure.deskScope={...deskScope(),path:'resume',legacyTransport:true};
+    }
     if (authorized && error instanceof NegotiationInterrupted) error.deskScope = deskScope();
     removeEventListener('pagehide', leaving);
     await close().catch(() => {});
-    throw error;
+    throw failure;
   }
 }

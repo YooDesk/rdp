@@ -10,3 +10,9 @@ Synchronized account/node-control protocol snapshots; native implementation is u
 ## 2026-12-02: Desk business selection and outer carrier approval
 
 Shared SDK now receives the current pathname separately from productID. The lane wrapper opts out of legacy inner initial mixed probing; existing authoritative outer selection owns fresh TURN/WSS approval. No wire format, grant, quota, timeout or legacy resume default changed. Actual bounded recovery tests and unsupported whole-group rotation are recorded in PROGRESS.
+
+## 2026-12-02: WSS-first switchable carriers
+
+Synchronized the canonical shared transport SDK, matching existing flow/resume/upload contract fixtures and additive switch protocol assets. Desk uses the switchable default; other business viewer defaults remain unchanged. The repository frontend suite and SDK build passed.
+
+Reuses YCR1 ACK/replay/deduplication and yamux; no replacement reliability algorithm. The optional carrier-lanes.switch.v1 requires base and resume capabilities. Historical v1 protocol assets remain unchanged. New schemas/vectors and the switch-specific RPC wrapper are separate files. See protocol/carrier-lanes-switch-v1.md for authorization, bounded lifecycle and API details. Current validation and environment limits are recorded in PROGRESS.md.

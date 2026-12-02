@@ -33,7 +33,7 @@ test('invalid confirmation closes only the candidate', async () => {
 
 test('keeps one yamux stream open across six simulated carrier replacements', async () => {
   const browser = resumableMux();
-  const connector = resumableMux();
+  const connector = resumableMux({ client: false });
   const received = [];
   connector.mux.onStream = (stream) => {
     stream.onData = (data) => {
@@ -114,15 +114,33 @@ test('stalls at the window limit and wakes after acknowledgment', () => {
   let wakeups = 0;
   const sender = new ResumableCarrier(() => {}, () => wakeups++);
   const frame = new Uint8Array(262144);
-  for (let index=0; index<16; index++) assert.equal(sender.write(frame), true);
+  for (let index=0; index<4; index++) assert.equal(sender.write(frame), true);
   assert.equal(sender.write(Uint8Array.of(1)), false);
   const link = sender.attach(() => true);
   link.flush();
   const ack = new Uint8Array(11);
   ack[0] = 1;
-  new DataView(ack.buffer).setBigUint64(1, BigInt(frame.length * 16));
+  new DataView(ack.buffer).setBigUint64(1, BigInt(frame.length * 4));
   link.receive(ack);
   assert.equal(wakeups, 1);
   assert.equal(sender.write(Uint8Array.of(1)), true);
+  sender.close();
+});
+
+test('replacement skips records acknowledged before their replay reaches the new carrier', () => {
+  const sender = new ResumableCarrier(() => {}, () => {});
+  const old = sender.attach(() => true);
+  const bytes = Uint8Array.from({length: 40000}, (_, index) => index % 251);
+  assert.equal(sender.write(bytes), true);
+  old.detach();
+  const replayed = [];
+  const replacement = sender.attach(frame => { replayed.push(frame.slice()); return true; });
+  const ack = new Uint8Array(11);
+  ack[0] = 1;
+  new DataView(ack.buffer).setBigUint64(1, 16373n);
+  replacement.receive(ack);
+  const data = replayed.filter(frame => frame[0] === 0);
+  assert.equal(Number(new DataView(data[0].buffer).getBigUint64(1)), 16373);
+  assert.deepEqual(Buffer.concat(data.map(frame => Buffer.from(frame.subarray(11)))), Buffer.from(bytes.subarray(16373)));
   sender.close();
 });

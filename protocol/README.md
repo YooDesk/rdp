@@ -118,3 +118,7 @@ capability-list schemas and historical v1 assets remain unchanged.
 
 
 [Desk media reset fence v1](desk-media-reset-fence-v1.md) is an optional, explicitly offered extension for media2 ACK ownership across refreshes. The same reliable stream carries the decoder reset confirmation before the host releases old mappings. Legacy peers and binary media layouts remain unchanged; positive/negative vectors are in `vectors-v2/desk-media-reset-fence.json`.
+
+## Optional carrier switch capability
+
+[carrier-lanes.switch.v1](carrier-lanes-switch-v1.md) adds WSS-first startup and bounded same-session role replacement on top of base/resume capabilities. Its [schema](carrier-lanes-switch-v1.schema.json), [positive/negative vectors](carrier-lanes-switch-v1-vectors.json) and [separate RPC wrapper](edge-carrier-switch-rpc-v1.schema.json) are additive; historical v1 bytes are unchanged.

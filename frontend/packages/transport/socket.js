@@ -4,6 +4,7 @@ import { encodeStreamHeader, scopedURL } from './http.js';
 
 const encoder = new TextEncoder();
 const MAX_QUEUE = 4 * 1024 * 1024;
+const MAX_QUEUE_ITEMS = 1024;
 
 // RFC6455 帧、masking、分片、ping/pong/close 均由 websocket-driver 处理。
 export class RemoteSocket extends EventTarget {
@@ -23,6 +24,7 @@ export class RemoteSocket extends EventTarget {
   _wire = [];
   _wireBytes = 0;
   _applicationBytes = 0;
+  _applicationMessages = 0;
   _sending = false;
   _finished = false;
   _failed = false;
@@ -49,7 +51,7 @@ export class RemoteSocket extends EventTarget {
     );
     driver.io.on('data', (bytes) => {
       if (this._finished) return;
-      if (this._wireBytes + bytes.length > MAX_QUEUE) {
+      if (this._wireBytes + bytes.length > MAX_QUEUE || this._wire.length >= MAX_QUEUE_ITEMS) {
         this._fail(new RangeError('WebSocket wire queue exceeded'));
         return;
       }
@@ -125,7 +127,7 @@ export class RemoteSocket extends EventTarget {
         : data instanceof Blob
           ? data.size
           : data.byteLength;
-    if (size > 2 * 1024 * 1024 || this.bufferedAmount + size > MAX_QUEUE)
+    if (size > 2 * 1024 * 1024 || this.bufferedAmount + size > MAX_QUEUE || this._applicationMessages >= MAX_QUEUE_ITEMS)
       throw new RangeError('WebSocket message or queue limit exceeded');
     // 与原生 WebSocket 一致，在 send 返回前复制可变二进制数据。
     // noVNC 会立即复用其发送缓冲，不能等异步队列执行时才读取原视图。
@@ -137,20 +139,23 @@ export class RemoteSocket extends EventTarget {
       ).slice();
     }
     this._applicationBytes += size;
+    this._applicationMessages++;
     this._sendChain = this._sendChain
       .then(async () => {
-        if (data instanceof Blob) data = await data.arrayBuffer();
-        this._applicationBytes -= size;
-        if (this._finished) return;
-        if (typeof data === 'string') this._driver.text(data);
-        else
-          this._driver.binary(
-            Buffer.from(
-              data instanceof ArrayBuffer ? data : data.buffer,
-              data.byteOffset ?? 0,
-              data.byteLength,
-            ),
-          );
+        try {
+          if (this._finished) return;
+          if (data instanceof Blob) data = await data.arrayBuffer();
+          if (this._finished) return;
+          if (typeof data === 'string') this._driver.text(data);
+          else this._driver.binary(Buffer.from(
+            data instanceof ArrayBuffer ? data : data.buffer,
+            data.byteOffset ?? 0,
+            data.byteLength,
+          ));
+        } finally {
+          this._applicationBytes -= size;
+          this._applicationMessages--;
+        }
       })
       .catch((error) => this._fail(error));
   }
@@ -202,6 +207,7 @@ export class RemoteSocket extends EventTarget {
       }
       if (this._finished) this._stream.closeWrite();
     } catch (error) {
+      this._discardWire();
       this._fail(error);
     } finally {
       this._sending = false;
@@ -215,9 +221,14 @@ export class RemoteSocket extends EventTarget {
     this._finish(1006, '', false);
     this._stream.reset();
   }
+  _discardWire() {
+    this._wire.length = 0;
+    this._wireBytes = 0;
+  }
   _finish(code, reason, wasClean) {
     if (this._finished) return;
     this._finished = true;
+    if (!wasClean) this._discardWire();
     this.readyState = 3;
     clearTimeout(this._closeTimer);
     this.dispatchEvent(new CloseEvent('close', { code, reason, wasClean }));

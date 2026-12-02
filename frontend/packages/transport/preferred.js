@@ -34,6 +34,15 @@ function withinSignal(operation, signal, late) {
   });
 }
 
+async function closeAfterFailure(link, error) {
+  try {
+    await link?.close();
+    return error;
+  } catch (cleanupError) {
+    return new AggregateError([error, cleanupError], 'transport cleanup failed', { cause: error });
+  }
+}
+
 // prepare 向权威控制面申请该阶段的新 grant/ICE/代次；不能复用旧协商响应。
 // dial 是传输适配接口，默认使用本 SDK 已验证的真实 RTC/WSS 实现。
 export async function connectPreferred({
@@ -161,7 +170,7 @@ export async function connectPreferred({
     } catch (error) {
       if (stageTimeout.aborted && !signal?.aborted)
         error = new ConnectivityError('transport stage deadline exceeded', { cause: error });
-      if (link) await link.close();
+      error = await closeAfterFailure(link, error);
       // 下一代提交前保留旧信令所有权，避免提前 session_close 产生终态墓碑。
       await disposeAfterFailure(prepared, error, {
         retrying: error instanceof ConnectivityError && pathIndex + 1 < paths.length,

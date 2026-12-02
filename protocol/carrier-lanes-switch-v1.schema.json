@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:raccess:carrier-lanes-switch:v1:bulk-header",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "session_id", "negotiation_generation", "role"],
+  "properties": {
+    "kind": {"const": "carrier_lane_v1"},
+    "session_id": {"type": "string", "minLength": 1, "maxLength": 128},
+    "negotiation_generation": {"type": "string", "pattern": "^[1-9][0-9]{0,19}$"},
+    "role": {"const": "bulk"}
+  }
+}

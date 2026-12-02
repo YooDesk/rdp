@@ -35,8 +35,8 @@ export async function connectRTC({
   const pc = new RTCPeerConnection(configuration);
   if (carrierLane) {
     try {
-      if (acceptCarrier && (carrierLane.role !== 'interactive' ||
-          !carrierLane.capabilities?.includes('carrier-lanes.resume.v1')))
+      if (acceptCarrier && (!carrierLane.capabilities?.includes('carrier-lanes.resume.v1') ||
+          !(carrierLane.role === 'interactive' || carrierLane.role === 'bulk' && carrierLane.capabilities?.includes('carrier-lanes.switch.v1'))))
         throw new TypeError('negotiated interactive resume carrier required');
       signaling = createLaneSignaling(signaling, carrierLane);
     } catch (error) { pc.close(); throw error; }
@@ -50,6 +50,9 @@ export async function connectRTC({
   const snapshot = async (phase) => {
     if (!onDiagnostic) return;
     const report = { phase, elapsed: Math.round(performance.now() - started),
+      connection: pc.connectionState || 'unknown', ice: pc.iceConnectionState || 'unknown',
+      dtls: pc.sctp?.transport?.state || 'unknown', sctp: pc.sctp?.state || 'unknown',
+      channel: channel.readyState || 'unknown',
       local: progress.local, remote: progress.remote, errors: progress.errors, pairs: [] };
     try {
       const stats = await pc.getStats();

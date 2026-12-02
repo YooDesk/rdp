@@ -112,10 +112,13 @@ export class YamuxStream {
     this.enqueuedBytes = 0;
     this.sentBytes = 0;
     this.writeWaiters = [];
+    this.writeWaiterHead = 0;
     this.closing = false;
     this.closeNotified = false;
     this.onData = null; // (Uint8Array) => void
     this.onClose = null; // () => void
+    this.onTerminate = null;
+    this.terminated = false;
     this.onDrain = null; // () => void  可写
     this.closed = false;
     this.remoteClosed = false;
@@ -153,7 +156,11 @@ export class YamuxStream {
   }
 
   reset() {
-    if (this.closed && this.remoteClosed) return;
+    if (this.terminated) return;
+    if (this.closed && this.remoteClosed) {
+      this._terminate();
+      return;
+    }
     this.conn._sendFrame(TAG_DATA, FLAG_RST, this.id, new Uint8Array(0));
     this._terminate();
     this.conn.streams.delete(this.id);
@@ -186,13 +193,15 @@ export class YamuxStream {
       }
       this.sendBufferLen -= canSend;
       this.sentBytes += canSend;
-      this.writeWaiters = this.writeWaiters.filter((waiter) => {
-        if (waiter.target <= this.sentBytes) {
-          waiter.resolve();
-          return false;
-        }
-        return true;
-      });
+      while (this.writeWaiterHead < this.writeWaiters.length && this.writeWaiters[this.writeWaiterHead].target <= this.sentBytes) {
+        const waiter = this.writeWaiters[this.writeWaiterHead];
+        this.writeWaiters[this.writeWaiterHead++] = undefined;
+        waiter.resolve();
+      }
+      if (this.writeWaiterHead === this.writeWaiters.length || this.writeWaiterHead >= 1024 && this.writeWaiterHead * 2 >= this.writeWaiters.length) {
+        this.writeWaiters = this.writeWaiters.slice(this.writeWaiterHead);
+        this.writeWaiterHead = 0;
+      }
     }
     if (this.closing && !this.closed) {
       if (!this.conn._sendFrame(TAG_DATA, FLAG_FIN, this.id, new Uint8Array(0))) return;
@@ -266,12 +275,17 @@ export class YamuxStream {
   }
 
   _terminate() {
+    if (this.terminated) return;
+    this.terminated = true;
     this._releaseCredit(true);
     this.closed = true;
     this.sendBuffer = [];
     this.sendBufferLen = 0;
-    for (const waiter of this.writeWaiters) waiter.reject(new Error('yamux connection closed'));
+    for (let index = this.writeWaiterHead; index < this.writeWaiters.length; index++)
+      this.writeWaiters[index].reject(new Error('yamux connection closed'));
     this.writeWaiters = [];
+    this.writeWaiterHead = 0;
+    this.onTerminate?.();
     this._notifyClose();
   }
 
@@ -295,14 +309,18 @@ export class YamuxConnection {
   constructor(send, opts = {}) {
     this._send = send;
     this.streams = new Map();
-    this.nextId = 1; // client 用奇数
+    this.client = opts.client ?? true;
+    this.nextId = this.client ? 1 : 2;
     this.lastWriteStream = null;
     this.recvBuf = new Uint8Array(0);
+    this.recvStart = 0;
+    this.recvEnd = 0;
     this.closed = false;
     this.maxFrameBody = opts.maxFrameBody ?? DEFAULT_MAX_FRAME_BODY;
     this.autoConsume = opts.autoConsume ?? true;
     this.maxStreams = opts.maxStreams ?? MAX_STREAMS;
     this.maxSendQueue = opts.maxSendQueue ?? 1024 * 1024;
+    this.canSendFrame = opts.canSendFrame;
     this.acknowledgedUploads = opts.acknowledgedUploads ?? false;
     // Same bounded spare as Connector's inner yamux, above the per-stream bases.
     this.spareReceiveCredit = MAX_RECEIVE_CREDIT - DEFAULT_CREDIT;
@@ -391,18 +409,28 @@ export class YamuxConnection {
   /** 喂入从 DataChannel 收到的字节。 */
   feed(bytes) {
     if (this.closed) return;
-    if (bytes.byteLength > 1024 * 1024 || this.recvBuf.length + bytes.byteLength > 1024 * 1024) {
+    const pending = this.recvEnd - this.recvStart;
+    const required = pending + bytes.byteLength;
+    if (bytes.byteLength > 1024 * 1024 || required > 1024 * 1024) {
       this._close();
       return;
     }
-    // 拼接缓冲
-    const merged = new Uint8Array(this.recvBuf.length + bytes.length);
-    merged.set(this.recvBuf, 0);
-    merged.set(bytes, this.recvBuf.length);
-    this.recvBuf = merged;
+    if (this.recvEnd + bytes.length > this.recvBuf.length) {
+      if (required > this.recvBuf.length) {
+        const buffer = new Uint8Array(Math.min(1024 * 1024, Math.max(required, 1024, this.recvBuf.length * 2)));
+        buffer.set(this.recvBuf.subarray(this.recvStart, this.recvEnd));
+        this.recvBuf = buffer;
+      } else {
+        this.recvBuf.copyWithin(0, this.recvStart, this.recvEnd);
+      }
+      this.recvStart = 0;
+      this.recvEnd = pending;
+    }
+    this.recvBuf.set(bytes, this.recvEnd);
+    this.recvEnd += bytes.length;
 
-    while (!this.closed && this.recvBuf.length >= HEADER_SIZE) {
-      const h = decodeHeader(this.recvBuf, 0);
+    while (!this.closed && this.recvEnd - this.recvStart >= HEADER_SIZE) {
+      const h = decodeHeader(this.recvBuf, this.recvStart);
       if (h.version !== VERSION) {
         console.error('[yamux] bad version', h.version);
         this._close();
@@ -423,12 +451,12 @@ export class YamuxConnection {
         this._close();
         return;
       }
-      if (this.recvBuf.length < HEADER_SIZE + bodyLen) {
+      if (this.recvEnd - this.recvStart < HEADER_SIZE + bodyLen) {
         return; // 帧未收全
       }
-      const body = this.recvBuf.subarray(HEADER_SIZE, HEADER_SIZE + bodyLen);
-      const rest = this.recvBuf.subarray(HEADER_SIZE + bodyLen);
-      this.recvBuf = new Uint8Array(rest);
+      const body = this.recvBuf.slice(this.recvStart + HEADER_SIZE, this.recvStart + HEADER_SIZE + bodyLen);
+      this.recvStart += HEADER_SIZE + bodyLen;
+      if (this.recvStart === this.recvEnd) this.recvStart = this.recvEnd = 0;
 
       this._onFrame(h, body);
     }
@@ -463,6 +491,10 @@ export class YamuxConnection {
     const isSyn = (h.flags & FLAG_SYN) !== 0;
 
     if (isSyn) {
+      if (h.streamId === 0 || h.streamId % 2 === Number(this.client) || h.flags & (FLAG_ACK | FLAG_RST)) {
+        this._close();
+        return;
+      }
       // 对端新开的流
       if (this.streams.size >= this.maxStreams || this.streams.has(h.streamId)) {
         console.error('[yamux] too many streams');
@@ -505,6 +537,10 @@ export class YamuxConnection {
   _onWindowUpdate(h) {
     const isSyn = (h.flags & FLAG_SYN) !== 0;
     if (isSyn) {
+      if (h.streamId === 0 || h.streamId % 2 === Number(this.client) || h.flags & (FLAG_ACK | FLAG_RST) || h.length > 0xffffffff - DEFAULT_CREDIT) {
+        this._close();
+        return;
+      }
       if (this.streams.size >= this.maxStreams || this.streams.has(h.streamId)) {
         this._close();
         return;
@@ -518,6 +554,11 @@ export class YamuxConnection {
     }
     const s = this.streams.get(h.streamId);
     if (s) {
+      if (h.flags & FLAG_RST) {
+        s._terminate();
+        this.streams.delete(s.id);
+        return;
+      }
       if (h.length > 0) s._addCredit(h.length);
       if (h.flags & FLAG_FIN) {
         s.remoteClosed = true;
@@ -555,6 +596,8 @@ export class YamuxConnection {
 
   _sendFrame(tag, flags, streamId, body, lengthOverride) {
     if (this.closed) return false;
+    if (this.canSendFrame && !this.canSendFrame(HEADER_SIZE + body.length, tag, flags))
+      return this._blockedFrame(tag, flags, body.length);
     const len = lengthOverride !== undefined ? lengthOverride : body.length;
     const hdr = encodeHeader(tag, flags, streamId, len);
     if (body.length > 0) {
@@ -563,15 +606,18 @@ export class YamuxConnection {
       out.set(body, HEADER_SIZE);
       const accepted = this._send(out) !== false;
       if (accepted && tag === TAG_DATA) this.lastWriteStream = streamId;
-      if (!accepted && (tag !== TAG_DATA || flags !== 0)) this._close();
-      return accepted;
+      return accepted || this._blockedFrame(tag, flags, body.length);
     } else {
       const accepted = this._send(hdr) !== false;
       // FIN由流保存closing状态并在可写时重试；RST是单次控制动作，
       // 写不出时退休原连接，不能只清本机流并让对端继续占用资源。
-      if (!accepted && (tag !== TAG_DATA || flags & FLAG_RST)) this._close();
-      return accepted;
+      return accepted || this._blockedFrame(tag, flags, 0);
     }
+  }
+
+  _blockedFrame(tag, flags, bodyLength) {
+    if (tag !== TAG_DATA || flags & FLAG_RST || (bodyLength > 0 && flags !== 0)) this._close();
+    return false;
   }
 
   resumeWrites() {
@@ -593,6 +639,7 @@ export class YamuxConnection {
     for (const pending of this._pings.values()) pending.reject(new Error('yamux connection closed'));
     // 关闭后不能继续处理同批次中残留的SYN，也不保留尚未消费的数据。
     this.recvBuf = new Uint8Array(0);
+    this.recvStart = this.recvEnd = 0;
     for (const s of this.streams.values()) {
       s._terminate();
     }

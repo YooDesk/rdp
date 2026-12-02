@@ -1,14 +1,17 @@
 import { carrierDecoder, ResumableCarrier } from './resume.js';
 import { YamuxConnection, DC_MAX_FRAME_BODY } from './yamux.js';
+import { DrainPoller } from './drain-poller.js';
 
-export function resumableMux({ onCarrierLost, onClose,
+export function resumableMux({ onCarrierLost, onClose, client = true,
   now = () => performance.now(), setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
   let active;
   let generation = 0;
   const carrier = new ResumableCarrier((bytes) => mux.feed(bytes), () => mux.resumeWrites());
   const mux = new YamuxConnection(
     (frame) => carrier.write(frame, frame[1] === 0 && frame[3] === 0 ? 16384 : 0),
-    { maxFrameBody: DC_MAX_FRAME_BODY, autoConsume: false, maxStreams: 256, maxSendQueue: 262144, acknowledgedUploads: true },
+    { client, maxFrameBody: DC_MAX_FRAME_BODY, autoConsume: false, maxStreams: 256, maxSendQueue: 262144,
+      acknowledgedUploads: true,
+      canSendFrame: (size, tag, flags) => carrier.canWrite(size, tag === 0 && flags === 0 ? 16384 : 0) },
   );
   mux.onClose = () => {
     carrier.close();
@@ -25,14 +28,10 @@ export function resumableMux({ onCarrierLost, onClose,
     if (isRTC) channel.bufferedAmountLowThreshold = 32768;
     active?.dispose();
     generation = next;
-    let sampler;
+    const poller = new DrainPoller(() => link.flush());
     let stallTimer;
     const link = carrier.attach((frame) => {
       if (!isOpen()) return false;
-      if (channel.bufferedAmount + frame.length > 65536) {
-        if (!isRTC && sampler === undefined) sampler = setTimeout(sample, 4);
-        return false;
-      }
       try {
         channel.send(frame);
         return true;
@@ -40,9 +39,16 @@ export function resumableMux({ onCarrierLost, onClose,
         queueMicrotask(lost);
         return false;
       }
-    });
+    }, { canSend(size) {
+      if (!isOpen()) return false;
+      if (channel.bufferedAmount + size > 65536) {
+        if (!isRTC) poller.wait();
+        return false;
+      }
+      poller.reset();
+      return true;
+    } });
     const sample = () => {
-      sampler = undefined;
       link.flush();
     };
     const receive = carrierDecoder(link.receive);
@@ -65,7 +71,7 @@ export function resumableMux({ onCarrierLost, onClose,
       dispose() {
         clearTimer(stallTimer);
         link.detach();
-        clearTimeout(sampler);
+        poller.reset();
         for (const [event, listener] of Object.entries(listeners))
           channel.removeEventListener(event, listener);
         channel.close();

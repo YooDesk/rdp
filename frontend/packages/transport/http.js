@@ -1,6 +1,7 @@
 // HTTP/1.1 流适配。使用成熟 parser；请求/响应流均受 yamux 窗口背压。
 import { Buffer } from 'buffer';
 import { HTTPParser } from 'http-parser-js';
+import { ByteQueue } from './byte-queue.js';
 import { uploadWindow } from './upload-window.js';
 
 const encoder = new TextEncoder();
@@ -93,11 +94,10 @@ export class RemoteHTTP {
     const uploadStop = bulk ? new AbortController() : null;
     const uploadSignal = uploadStop ? AbortSignal.any([request.signal, uploadStop.signal]) : request.signal;
     const stream = this.mux.openStream();
-
     const path = url.pathname + url.search;
     const parser = new HTTPParser(HTTPParser.RESPONSE);
     parser.maxHeaderSize = 65536;
-    const chunks = [];
+    const chunks = new ByteQueue(4 * 1024 * 1024);
     let controller;
     let demand = false;
     let complete = false;
@@ -141,7 +141,7 @@ export class RemoteHTTP {
         controller.error(error);
         controller = null;
       }
-      chunks.length = 0;
+      chunks.clear();
       if (uploadReader) void uploadReader.cancel(error).catch(() => {});
       stream.reset();
     };
@@ -202,7 +202,7 @@ export class RemoteHTTP {
     };
     parser[HTTPParser.kOnBody] = (bytes, offset, length) => {
       bodyBytesInFrame += length;
-      chunks.push(new Uint8Array(bytes.subarray(offset, offset + length)));
+      chunks.push(bytes.subarray(offset, offset + length));
       pump();
     };
     parser[HTTPParser.kOnMessageComplete] = () => {
@@ -233,6 +233,7 @@ export class RemoteHTTP {
       if (error instanceof Error) fail(error);
       else if (!complete) fail(new TypeError('HTTP response truncated'));
     };
+    stream.onTerminate = () => fail(new TypeError('HTTP transport terminated'));
 
     // 发送在独立异步任务中推进，收到响应头即可返回，文件不整块缓冲。
     void (async () => {
@@ -284,6 +285,7 @@ export class RemoteHTTP {
               else await write();
             }
           }
+          if (bulk && bodyBytesRead > 16384 && !failed && !uploadStop?.signal.aborted) await bulk.finish(uploadSignal);
           if (!failed && !uploadStop?.signal.aborted) await stream.writeAsync(encoder.encode('0\r\n\r\n'));
         } finally {
           uploadReader.releaseLock();
