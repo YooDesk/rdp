@@ -30,3 +30,8 @@ IMPORTANT: whole-group frequent same-session STUN/TURN/WSS switching is unsuppor
 Synchronized the canonical shared transport SDK, matching existing flow/resume/upload contract fixtures and additive switch protocol assets. Desk uses the switchable default; other business viewer defaults remain unchanged. The repository frontend suite and SDK build passed.
 
 Actual Windows x64 new-protocol acceptance: four routes each exceeded 1800 seconds while switching STUN/TURN/WSS during bilateral exact-byte large/small files; 6310 switches, 122.0703125 GiB large-file traffic and 12500 small round trips, unchanged business sessions, zero decode/chunk errors, max decoded-frame gap 827ms (unchanged 1000ms gate), zero owned survivors. This is controlled local real-desktop evidence using isolated DPAPI lab-capacity Native, not a new release or all-platform/WAN acceptance. Standard WinCred error 8 is not fixed. Gateway/Desk docs/switchable-carrier-validation-20261202.md records failed attempts, exact scope, hashes and numeric evidence.
+
+
+## 2026-12-02: deterministic stalled WebSocket CI fixture
+
+The macOS x64 runner reached the outer fixture deadline while filling OS-tuned TCP buffers. Bound the test sender and receiver buffers before the handshake, retaining the production 10-second write timeout and the 15-second test limit. Production source before cfg(test) is byte-identical after newline normalization. The targeted Windows fixture passed; the macOS release job will verify the same test.

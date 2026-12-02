@@ -88,8 +88,14 @@ async fn websocket_write_deadline_releases_stalled_connection() {
     use axum::{routing::get, Router};
     use std::time::Duration;
 
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("ws://{}/", listener.local_addr().unwrap());
+    // Bound both kernel buffers so filling them does not depend on macOS
+    // autotuning or runner load; keep the production 10s deadline unchanged.
+    let listening = tokio::net::TcpSocket::new_v4().unwrap();
+    listening.set_send_buffer_size(4096).unwrap();
+    listening.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let listener = listening.listen(128).unwrap();
+    let address = listener.local_addr().unwrap();
+    let url = format!("ws://{address}/");
     let (done_tx, done_rx) = tokio::sync::oneshot::channel();
     let done_tx = Arc::new(std::sync::Mutex::new(Some(done_tx)));
     let app = Router::new().route(
@@ -115,7 +121,10 @@ async fn websocket_write_deadline_releases_stalled_connection() {
         }),
     );
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let (client, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+    let receiving = tokio::net::TcpSocket::new_v4().unwrap();
+    receiving.set_recv_buffer_size(4096).unwrap();
+    let stream = receiving.connect(address).await.unwrap();
+    let (client, _) = tokio_tungstenite::client_async(url, stream).await.unwrap();
     let started = std::time::Instant::now();
     let result = tokio::time::timeout(Duration::from_secs(15), done_rx)
         .await
