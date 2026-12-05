@@ -26,7 +26,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
-      - uses: YooDesk/common@2ed31db91c6753055cd60143a14235e11c2a8814
+      - uses: YooDesk/common@96c2454bdd27b49c1da1c807d987652de7fac637
       - uses: actions/download-artifact@v4
         if: inputs.reuse_run_id != ''
         with:
