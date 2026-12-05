@@ -35,3 +35,9 @@ Actual Windows x64 new-protocol acceptance: four routes each exceeded 1800 secon
 ## 2026-12-02: deterministic stalled WebSocket CI fixture
 
 The macOS x64 runner reached the outer fixture deadline while filling OS-tuned TCP buffers. Bound the test sender and receiver buffers before the handshake, retaining the production 10-second write timeout and the 15-second test limit. Production source before cfg(test) is byte-identical after newline normalization. The targeted Windows fixture passed; the macOS release job will verify the same test.
+
+## 2026-12-05: shared implementation and neutral branding configuration
+
+Shared source now lives in the independent `YooDesk/common` repository, pinned at `frontend/` as the `common` Git submodule. Product names and icons come from `frontend/product.json`; consumers no longer maintain separate default JSON/SVG, browser implementations or protocol snapshots. Identical backend leaves and the plugin ABI are referenced from shared source while static versus plugin host composition and authoritative authentication remain distinct.
+
+Shared browser tests, lint, pinned-checkout regressions and protocol/document checks passed. See the monorepo's `docs/verification/business-parity-20261205.md` for per-suite evidence and known limits; this is not an all-platform release or deployment claim. Public consumers cannot use a private shared Action without an approved visibility or narrowly scoped authentication solution. Existing user credentials and local caches are preserved.

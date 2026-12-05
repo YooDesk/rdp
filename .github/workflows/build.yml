@@ -43,6 +43,7 @@ jobs:
       source_sha: ${{ steps.select.outputs.source_sha }}
     steps:
       - uses: actions/checkout@v4
+      - uses: YooDesk/common@2ed31db91c6753055cd60143a14235e11c2a8814
       - id: select
         env:
           PLATFORM: ${{ inputs.platform || 'all' }}
@@ -58,6 +59,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.targets.outputs.source_sha }}
+      - uses: YooDesk/common@2ed31db91c6753055cd60143a14235e11c2a8814
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -118,6 +120,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.targets.outputs.source_sha }}
+      - uses: YooDesk/common@2ed31db91c6753055cd60143a14235e11c2a8814
       - name: Apply reviewed build-only adapters to the pinned source
         if: inputs.source_ref != ''
         shell: bash
@@ -264,6 +267,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         if: inputs.release_id != ''
+      - uses: YooDesk/common@2ed31db91c6753055cd60143a14235e11c2a8814
       - uses: actions/download-artifact@v4
         if: inputs.reuse_run_id != ''
         with:

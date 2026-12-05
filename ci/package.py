@@ -140,11 +140,11 @@ def plugin(root, platform, kind, output):
     with tempfile.TemporaryDirectory() as temporary:
         stage = Path(temporary)
         shutil.copy2(library, stage / filename)
-        browser = root / "browser"
-        if browser.is_dir(): shutil.copytree(browser, stage / "assets" / kind)
-        if kind == "rdp":
-            wasm = browser / "ironrdp" if (browser / "ironrdp").is_dir() else root / "assets/ironrdp"
-            shutil.copytree(wasm, stage / "assets/rdp/ironrdp", dirs_exist_ok=True)
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("shared_browser", root / "frontend/python/browser.py")
+        shared_browser = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(shared_browser)
+        shared_browser.stage_browser(stage / "assets" / kind, kind)
         if kind == "desk" and platform.startswith("linux"):
             for name in ["libdrmtap.so.0", "libdrmtap.manifest.json", "LICENSE.libdrmtap"]:
                 source = root / "target/release" / name

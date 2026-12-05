@@ -12,6 +12,7 @@ jobs:
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
+      - uses: YooDesk/common@2ed31db91c6753055cd60143a14235e11c2a8814
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
