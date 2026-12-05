@@ -90,6 +90,14 @@ jobs:
           fi
           python scripts/build_rdp_client.py --wasm-bindgen "$(command -v wasm-bindgen)"
 
+      - name: Install Chromium for viewer diagnostics
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: Verify scoped viewer diagnostics
+        working-directory: frontend
+        run: |
+          node --test tests/viewer-diagnostics.test.mjs
+          node tests/viewer-diagnostics-browser.mjs
       - name: Build browser assets once for all native targets
         run: node ci/browser.mjs rdp
       - uses: actions/upload-artifact@v4

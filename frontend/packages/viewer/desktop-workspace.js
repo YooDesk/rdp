@@ -2,6 +2,10 @@ import { $, capability, product, status, message, initAccess } from './access.js
 import { connectionManager } from './connections.js';
 import { sidebarLayout } from './sidebar.js';
 import { hostCard } from './host-card.js';
+import { viewerTransport } from './access.js';
+import { viewerDiagnostics } from './diagnostics.js';
+
+viewerDiagnostics({ ready: viewerTransport, product, capability });
 
 // 每个iframe对应一个独立原生viewer上下文，标签切换保留其WS、认证和重连状态。
 const tabs = new Map(),

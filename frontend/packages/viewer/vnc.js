@@ -1,4 +1,8 @@
 import RFB from '@novnc/novnc';
+import { viewerTransport, product, capability } from './access.js';
+import { viewerDiagnostics } from './diagnostics.js';
+
+viewerDiagnostics({ ready: viewerTransport, product, capability });
 import { $, base, request, socketURL, status, message, initAccess, toolbar } from './access.js';
 import { connectionManager } from './connections.js';
 import { textClipboard } from './clipboard.js';

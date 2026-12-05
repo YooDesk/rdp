@@ -6,6 +6,10 @@ import { hostSidebar } from './hosts.js';
 import { rdpFiles } from './rdp-files.js';
 import { embedded, requestedTarget } from './viewer-bridge.js';
 import scanCodes from '../../node_modules/@novnc/novnc/core/input/xtscancodes.js';
+import { viewerTransport, product, capability } from './access.js';
+import { viewerDiagnostics } from './diagnostics.js';
+
+viewerDiagnostics({ ready: viewerTransport, product, capability });
 
 let modulePromise = null,
   iron = null,

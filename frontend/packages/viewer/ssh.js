@@ -8,6 +8,10 @@ import { connectionManager } from './connections.js';
 import { autoReconnect } from './reconnect.js';
 import { sidebarLayout } from './sidebar.js';
 import { hostCard } from './host-card.js';
+import { viewerTransport, product, capability } from './access.js';
+import { viewerDiagnostics } from './diagnostics.js';
+
+viewerDiagnostics({ ready: viewerTransport, product, capability });
 
 const tabs = new Map();
 const hostLayout = sidebarLayout();

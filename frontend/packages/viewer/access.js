@@ -14,6 +14,9 @@ const transportReady = connectorAccess
   ? attachTransport()
   : Promise.resolve();
 transportReady.catch(() => {});
+export function viewerTransport() {
+  return transportReady.then(() => connectorAccess ? window.__yoodeskTransportReady : null);
+}
 async function attachTransport() {
   let owner;
   try {

@@ -2,7 +2,7 @@
 import { build } from 'esbuild';
 import { mkdir, copyFile } from 'node:fs/promises';
 import { viewerAdapters } from './patch-viewers.mjs';
-const outdir = '../web-service/assets/viewers';
+const outdir = '../assets/viewers';
 await mkdir(outdir, { recursive: true });
 await build({
   entryPoints: [
