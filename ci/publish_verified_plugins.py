@@ -10,15 +10,18 @@ import urllib.parse
 import urllib.request
 import zipfile
 
+from package import load_product, plugin_library_name
+
 source = os.environ['SOURCE_SHA']
 release_id = os.environ['RELEASE_ID']
 repository = os.environ['GITHUB_REPOSITORY']
 kind = repository.split('/')[-1]
+product = load_product(Path(__file__).resolve().parents[1])
 assert kind in ('desk', 'ssh', 'rdp', 'vnc')
 assert re.fullmatch('[0-9a-f]{40}', source) and release_id.isdecimal()
 base = 'https://api.github.com/repos/' + repository
 headers = {'Authorization': 'Bearer ' + os.environ['GH_TOKEN'],
-           'Accept': 'application/vnd.github+json', 'User-Agent': 'yoodesk-release'}
+           'Accept': 'application/vnd.github+json', 'User-Agent': 'plugin-release-recovery'}
 
 
 def api(url, data=None, content='application/json'):
@@ -55,7 +58,9 @@ for path in archives:
         metadata = json.loads(archive.read('plugin.json'))
         platform = metadata['platform']
         platforms.remove(platform)
-        assert path.name == f'yoodesk-{kind}-{platform}.zip'
+        assert path.name == f'{product.id}-{kind}-{platform}.zip'
+        assert metadata['product_id'] == product.id
+        assert metadata['library'] == plugin_library_name(product.id, kind, platform)
         assert metadata['id'] == kind and metadata['abi_version'] == 1
         assert metadata['source_commit'] == source
         assert hashlib.sha256(archive.read(metadata['library'])).hexdigest() == metadata['sha256']

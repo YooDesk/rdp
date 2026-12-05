@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install pinned cross toolchains and user-mode emulators for the YooDesk
+# Install pinned cross toolchains and user-mode emulators for the
 # Linux ports that GitHub Actions cannot build natively.
 #
 # Usage: ci/cross-tools.sh <loongarch64|mips64el> <install-dir>
@@ -27,8 +27,8 @@ loongarch64)
     # Official Loongson x86_64 -> loongarch64 cross-tools (binutils 2.44,
     # GCC 14.2.0, glibc 2.41 sysroot). Host binary needs only glibc 2.27+.
     if [[ ! -x "$prefix/cross-tools/bin/loongarch64-unknown-linux-gnu-gcc" ]]; then
-        fetch 'https://github.com/YooDesk/desk/releases/download/sysroot-mips64el-loongnix-d10/loongarch64-cross-tools.tar.xz' \
-              'b6b058ab77cf21c806db409d1fb2ad4b43fa23832616216099cf8168274f16b6' \
+        read -r tool_url tool_sha < <(awk '$1 == "loongarch64-cross-tools.tar.xz" {print $2, $3}' "$(dirname "$0")/cross-downloads.lock")
+        fetch "$tool_url" "$tool_sha" \
               "$prefix/loongson-cross-tools.tar.xz"
         tar -xJf "$prefix/loongson-cross-tools.tar.xz" -C "$prefix"
         rm -f "$prefix/loongson-cross-tools.tar.xz"
@@ -82,8 +82,8 @@ EOF
         # rejected) and its socket emulation breaks several tests. Use
         # Ubuntu 24.04's qemu 8.2, a static x86-64 binary that also runs on
         # glibc 2.27 hosts.
-        fetch 'https://github.com/YooDesk/desk/releases/download/sysroot-mips64el-loongnix-d10/qemu-user-static_6.2.dfsg-2ubuntu6_amd64.deb' \
-              '95e89161615a06c4cc319eeec98ff0057510d775d05336e1ba7c2b86c320bb2a' \
+        read -r tool_url tool_sha < <(awk '$1 == "qemu-user-static_6.2.dfsg-2ubuntu6_amd64.deb" {print $2, $3}' "$(dirname "$0")/cross-downloads.lock")
+        fetch "$tool_url" "$tool_sha" \
               "$prefix/qemu-user-static.deb"
         dpkg-deb -x "$prefix/qemu-user-static.deb" "$prefix/qemu-root"
         cp "$prefix/qemu-root/usr/bin/qemu-mips64el-static" "$prefix/bin/qemu-mips64el"

@@ -4,7 +4,7 @@ import struct
 import subprocess
 import sys
 
-entry = Path('/proc/sys/fs/binfmt_misc/yoodesk-la64-oldworld')
+entry = Path('/proc/sys/fs/binfmt_misc/component-la64-oldworld')
 if sys.argv[1] == 'remove':
     if entry.exists():
         subprocess.run(['sudo', 'tee', str(entry)], input='-1\n', text=True, check=True, capture_output=True)
@@ -23,6 +23,6 @@ struct.pack_into('<I', magic, 48, 3)
 mask[48:52] = b'\xff' * 4
 encode = lambda value: ''.join(f'\\x{byte:02x}' for byte in value)
 emulator = Path(sys.argv[1]).resolve()
-payload = f':yoodesk-la64-oldworld:M::{encode(magic)}:{encode(mask)}:{emulator}:F\n'
+payload = f':component-la64-oldworld:M::{encode(magic)}:{encode(mask)}:{emulator}:F\n'
 subprocess.run(['sudo', 'tee', str(register)], input=payload, text=True, check=True, capture_output=True)
 print('Registered child-process execution for LoongArch ELF flags 0x3')

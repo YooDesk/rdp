@@ -2,6 +2,7 @@
 from pathlib import Path
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -25,7 +26,7 @@ def _binutils(tool, platform):
     build host.
     """
     if platform == 'linux-loong64-oldworld':
-        base = Path(os.environ['YOODESK_OLDWORLD_TOOLS'])
+        base = Path(os.environ['OLDWORLD_TOOLS'])
         candidate = base / 'toolchain/llvm/bin' / ('llvm-' + tool)
         if not candidate.is_file():
             raise ValueError('Missing old-world binutils: ' + str(candidate))
@@ -37,8 +38,8 @@ def _binutils(tool, platform):
     prefix = prefixes.get(platform)
     if not prefix:
         return tool
-    for base in ('/opt/yoodesk-tools/cross-tools/bin',
-                 '/opt/yoodesk-tools/bin'):
+    for base in ('/opt/component-tools/cross-tools/bin',
+                 '/opt/component-tools/bin'):
         candidate = _os.path.join(base, prefix + tool)
         if _os.path.exists(candidate):
             return candidate
@@ -73,8 +74,8 @@ GLIBC_BASELINE = {
     "linux-loong64": (2, 43), "linux-mips64el": (2, 28),
 }
 QEMU_INTERPRETERS = {
-    "linux-loong64": ("/opt/yoodesk-tools/bin/qemu-loongarch64", "/opt/yoodesk-tools/cross-tools/target"),
-    "linux-mips64el": ("/opt/yoodesk-tools/bin/qemu-mips64el", "/opt/yoodesk-tools/mips-root/usr/mips64el-linux-gnuabi64"),
+    "linux-loong64": ("/opt/component-tools/bin/qemu-loongarch64", "/opt/component-tools/cross-tools/target"),
+    "linux-mips64el": ("/opt/component-tools/bin/qemu-mips64el", "/opt/component-tools/mips-root/usr/mips64el-linux-gnuabi64"),
 }
 
 
@@ -125,26 +126,49 @@ def extract(bundle, destination):
         archive_file.extractall(destination)
 
 
+def load_product(root):
+    spec = importlib.util.spec_from_file_location("shared_product", root / "frontend/python/product.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.Product.load()
+
+
+def plugin_library_name(product_id, kind, platform):
+    stem = product_id.replace('-', '_') + '_' + kind.replace('-', '_')
+    if platform.startswith('windows'):
+        return stem + '.dll'
+    return 'lib' + stem + ('.dylib' if platform.startswith('macos') else '.so')
+
+
+def stage_rdp_browser(root, destination, product):
+    spec = importlib.util.spec_from_file_location("shared_browser", root / "frontend/python/browser.py")
+    shared = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(shared)
+    shared.stage_browser(destination, 'rdp')
+    shared.brand_ironrdp(destination / 'ironrdp', product)
+
+
 def plugin(root, platform, kind, output):
     target = PLATFORMS[platform][0]
-    stem=kind.replace('-','_')
+    stem=kind.replace('-','_') + '_plugin'
     if platform.startswith("windows"):
-        filename = f"yoodesk_{stem}.dll"
+        filename = f"{stem}.dll"
     elif platform.startswith("macos"):
-        filename = f"libyoodesk_{stem}.dylib"
+        filename = f"lib{stem}.dylib"
     else:
-        filename = f"libyoodesk_{stem}.so"
+        filename = f"lib{stem}.so"
     library = root / "target" / target / "release" / filename
+    product = load_product(root)
+    filename = plugin_library_name(product.id, kind, platform)
     verify_binary(library, platform)
+    if platform.startswith('windows'):
+        product.verify_windows_binary(library)
     if platform.startswith('linux'):prepare_plugin_exports(library,platform)
+    product.verify_plugin_identity(library)
     with tempfile.TemporaryDirectory() as temporary:
         stage = Path(temporary)
         shutil.copy2(library, stage / filename)
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("shared_browser", root / "frontend/python/browser.py")
-        shared_browser = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(shared_browser)
-        shared_browser.stage_browser(stage / "assets" / kind, kind)
+        stage_rdp_browser(root, stage / "assets" / kind, product)
         if kind == "desk" and platform.startswith("linux"):
             for name in ["libdrmtap.so.0", "libdrmtap.manifest.json", "LICENSE.libdrmtap"]:
                 source = root / "target/release" / name
@@ -153,12 +177,14 @@ def plugin(root, platform, kind, output):
             verify_binary(stage / "libdrmtap.so.0", platform)
         for name in ["LICENSE", "SOURCE.json"]:
             if (root / name).is_file(): shutil.copy2(root / name, stage / name)
-        metadata = {"schema_version":1, "abi_version":1, "id":kind, "platform":platform, "library":filename, "sha256":digest(library), "source_commit":os.environ.get("GITHUB_SHA", "local")}
+        metadata = {"schema_version":1, "abi_version":1, "id":kind, "product_id":product.id, "platform":platform, "library":filename, "sha256":digest(library), "source_commit":os.environ.get("GITHUB_SHA", "local")}
+        metadata['brand_inputs'] = product.inputs()
         (stage / "plugin.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
-        archive(stage, output / f"yoodesk-{kind}-{platform}.zip")
+        archive(stage, output / f"{product.id}-{kind}-{platform}.zip")
 
 
 def host(root, platform, plugins, output):
+    product = load_product(root)
     target = PLATFORMS[platform][0]
     filename = "web-service.exe" if platform.startswith("windows") else "web-service"
     binary = root / "target" / target / "release" / filename
@@ -178,9 +204,8 @@ def host(root, platform, plugins, output):
                 extract(package, unpack)
                 meta = json.loads((unpack / "plugin.json").read_text(encoding="utf-8"))
                 if (meta["id"], meta["platform"], meta["abi_version"]) != (kind, platform, 1): raise ValueError("Plugin release metadata mismatch")
-                stem=kind.replace('-','_')
-                expected_library=f"yoodesk_{stem}.dll" if platform.startswith("windows") else f"libyoodesk_{stem}.so"
-                if meta['library']!=expected_library: raise ValueError("Plugin release library name mismatch")
+                expected_library = plugin_library_name(product.id, kind, platform)
+                if meta.get('product_id') != product.id or meta['library'] != expected_library: raise ValueError("Plugin release library name mismatch")
                 library = unpack / meta["library"]
                 if digest(library) != meta["sha256"]: raise ValueError("Plugin library checksum mismatch")
                 verify_binary(library, platform)
@@ -201,8 +226,8 @@ def host(root, platform, plugins, output):
         shutil.copy2(plugins/"plugins.lock.json",stage/"plugins.lock.json")
         for name in ["README.md","LICENSE","SOURCE.json"]: shutil.copy2(root/name,stage/name)
         if (root/"configs").exists(): shutil.copytree(root/"configs",stage/"configs")
-        (stage/"manifest.json").write_text(json.dumps({"product_id":"yoodesk","version":os.environ.get("RELEASE_VERSION","0.1.0"),"platform":platform,"source_commit":os.environ.get("GITHUB_SHA","local")},indent=2)+"\n",encoding="utf-8")
-        archive(stage,output/f"yoodesk-webservice-{platform}.zip")
+        (stage/"manifest.json").write_text(json.dumps({"product_id":product.id,"version":os.environ.get("RELEASE_VERSION","0.1.0"),"platform":platform,"source_commit":os.environ.get("GITHUB_SHA","local")},indent=2)+"\n",encoding="utf-8")
+        archive(stage,output/f"{product.id}-webservice-{platform}.zip")
 
 
 if __name__ == "__main__":

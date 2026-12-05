@@ -6,7 +6,9 @@ import os
 import shutil
 import subprocess
 import sys
+import tomllib
 import zipfile
+from package import load_product, stage_rdp_browser
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = "aarch64-linux-android"
@@ -42,6 +44,9 @@ def environment():
 
 def verify(path, tools):
     output = subprocess.check_output([str(tools / "llvm-readelf"), "-h", "-lW", "-d", str(path)], text=True)
+    if path.suffix == ".so" and not any("(SONAME)" in line and f"[{path.name}]" in line
+                                        for line in output.splitlines()):
+        raise ValueError(f"Android SONAME must match {path.name}")
     if "AArch64" not in output or "[libc.so]" not in output:
         raise ValueError(f"Expected an Android ARM64 binary using shared Bionic: {path}")
     loads = [line.split() for line in output.splitlines() if line.strip().startswith("LOAD ")]
@@ -56,19 +61,23 @@ def verify(path, tools):
 
 def main():
     component = sys.argv[1]
-    if component not in {"connector", "desk", "webservice", "ssh", "rdp", "vnc"}:
+    if component != "rdp":
         raise ValueError("Unknown component")
     env, tools = environment()
+    product = load_product(ROOT)
+    product_id = product.id
     target = ROOT / "artifacts/android/target"
-    stage = ROOT / "artifacts/android/stage"
+    stage = ROOT / "artifacts/android/brand-stage" / product_id / component
     stage.mkdir(parents=True, exist_ok=True)
     if component == "desk":
         run(sys.executable, "scripts/prepare_openh264.py")
-    command = ["cargo", "build", "--locked", "--release", "--target", TARGET, "--target-dir", target]
-    command += ["--bin", "connector-http"] if component == "connector" else ["--no-default-features", "--lib"]
-    run(*command, env=env)
-    binary = {"connector": "connector-http", "desk": "libyoodesk_desk.so", "webservice": "libweb_service.so", "ssh": "libyoodesk_ssh.so", "rdp": "libyoodesk_rdp.so", "vnc": "libyoodesk_vnc.so"}[component]
-    shutil.copy2(target / TARGET / "release" / binary, stage / binary)
+    binary = f"lib{product_id.replace('-', '_')}_{component}.so"
+    crate = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["lib"]["name"]
+    run("cargo", "rustc", "--locked", "--release", "--target", TARGET, "--target-dir", target,
+        "--no-default-features", "--lib", "--crate-type", "cdylib", "--",
+        "-C", f"link-arg=-Wl,-soname,{binary}", env=env)
+    shutil.copy2(target / TARGET / "release" / f"lib{crate}.so", stage / binary)
+    product.verify_plugin_identity(stage / binary)
     if component == "desk":
         sys.path.insert(0, str(ROOT / "scripts"))
         from android_capture import build_rustdesk_capture
@@ -98,8 +107,7 @@ def main():
         for name in ("LICENSE", "LICENCE"):
             if (tree / name).is_file():
                 shutil.copy2(tree / name, stage / "RustDesk-LICENSE")
-    if component in {"ssh", "rdp", "vnc"}:
-        shutil.copytree(ROOT / "browser", stage / "browser", dirs_exist_ok=True)
+    stage_rdp_browser(ROOT, stage / "browser", product)
     if component == "connector":
         admin = ROOT / "frontend/admin"
         shutil.copytree(admin, stage / "webadmin", dirs_exist_ok=True)
@@ -128,6 +136,8 @@ def main():
         if path.name == binary or path.suffix == ".so":
             verify(path, tools)
     manifest = {"schema_version": 1, "component": component, "platform": "android-arm64",
+                "product_id": product_id,
+                "brand_inputs": product.inputs(),
                 "ndk_version": NDK, "android_api": API, "page_alignment": 16384,
                 "commit": os.environ.get("GITHUB_SHA") or subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
                 "files": {str(path.relative_to(stage)).replace("\\", "/"): hashlib.sha256(path.read_bytes()).hexdigest()
@@ -135,7 +145,7 @@ def main():
     (stage / "android-component.json").write_text(json.dumps(manifest, indent=2) + "\n")
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)
-    archive = dist / f"yoodesk-{component}-android-arm64.zip"
+    archive = dist / f"{product_id}-{component}-android-arm64.zip"
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
         for path in sorted(stage.rglob("*")):
             if path.is_file():

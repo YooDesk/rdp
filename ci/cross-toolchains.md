@@ -1,4 +1,4 @@
-# YooDesk cross toolchains for the Linux ports (loong64, mips64el)
+# Cross toolchains for the Linux ports (loong64, mips64el)
 
 All artifacts are pinned by exact URL and SHA256 (or by immutable archive
 timestamp); any mismatch fails the build. Host tools run inside the Ubuntu

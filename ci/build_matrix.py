@@ -35,7 +35,7 @@ if reuse:
     review_changes(source)
     base = 'https://api.github.com/repos/'+os.environ['GITHUB_REPOSITORY']
     def api(path):
-        request = urllib.request.Request(base+path,headers={'Authorization':'Bearer '+os.environ['GH_TOKEN'],'Accept':'application/vnd.github+json','User-Agent':'yoodesk-matrix'})
+        request = urllib.request.Request(base+path,headers={'Authorization':'Bearer '+os.environ['GH_TOKEN'],'Accept':'application/vnd.github+json','User-Agent':'component-matrix'})
         with urllib.request.urlopen(request,timeout=45) as response:
             return json.load(response)
     run = api('/actions/runs/'+reuse)

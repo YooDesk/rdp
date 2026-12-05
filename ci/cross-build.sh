@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cross-compile a YooDesk Rust component for loongarch64 or mips64el inside
+# Cross-compile a Rust component for loongarch64 or mips64el inside
 # the Ubuntu 18.04 container.
 #
 # Usage: ci/cross-build.sh <platform> <target> <kind>
@@ -46,15 +46,14 @@ for attempt in 1 2 3; do
     apt-get update && sleep $((attempt * 15))
 done
 
-tools=/opt/yoodesk-tools
+tools=/opt/component-tools
 mkdir -p "$tools"
 # Prebuilt CPython (python-build-standalone) instead of a 13-minute source
 # build: the build runs in a fresh container on every job, and the standalone
 # build targets glibc 2.17+, so it runs on this 18.04 image unchanged.
 if [[ ! -x "$tools/bin/python3.13" ]]; then
     python_tarball=/tmp/python-standalone.tar.gz
-    python_url='https://github.com/YooDesk/desk/releases/download/sysroot-mips64el-loongnix-d10/python-3.13.18-standalone.tar.gz'
-    python_sha='126343c54daff4068efc1ac269518d0cc202d57857794948103dd1454e8881be'
+    read -r python_url python_sha < <(awk '$1 == "python-3.13.18-standalone.tar.gz" {print $2, $3}' "$(dirname "$0")/cross-downloads.lock")
     curl -fL --retry 3 "$python_url" -o "$python_tarball"
     echo "$python_sha  $python_tarball" | sha256sum -c -
     mkdir -p "$tools"
@@ -142,8 +141,8 @@ linux-mips64el)
     # Debian's cross binutils keeps libopcodes/libbfd for the host in the
     # multiarch directory; `as` and `ld` fail to start without it.
     export LD_LIBRARY_PATH="$tools/mips-root/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-    export QEMU_RUNNER_ARGS="-L ${YOODESK_QEMU_ROOT:-$tools/mips-root/usr/mips64el-linux-gnuabi64}"
-    export QEMU_LD_PREFIX="${YOODESK_QEMU_ROOT:-$tools/mips-root/usr/mips64el-linux-gnuabi64}"
+    export QEMU_RUNNER_ARGS="-L ${CROSS_QEMU_ROOT:-$tools/mips-root/usr/mips64el-linux-gnuabi64}"
+    export QEMU_LD_PREFIX="${CROSS_QEMU_ROOT:-$tools/mips-root/usr/mips64el-linux-gnuabi64}"
     export RUSTC_BOOTSTRAP=1
     build_args=(-Z build-std=std,panic_abort)
     ;;

@@ -12,7 +12,21 @@ jobs:
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
-      - uses: YooDesk/common@9064a59be226f40f666b47c01000be7f4d7756d6
+      - name: Read locked common revision
+        id: common-revision
+        shell: bash
+        run: |
+          read -r mode type revision path <<< "$(git ls-tree HEAD -- frontend)"
+          [[ $mode == 160000 && $type == commit && $path == frontend && $revision =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$revision" >> "$GITHUB_OUTPUT"
+      - name: Checkout locked common revision
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/common
+          ref: ${{ steps.common-revision.outputs.sha }}
+          path: frontend
+          token: ${{ secrets.COMMON_READ_TOKEN || github.token }}
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
@@ -86,7 +100,11 @@ jobs:
           name: android-rdp
           path: dist/
       - name: Verify release checksum
-        run: cd dist && sha256sum -c yoodesk-rdp-android-arm64.zip.sha256
+        run: |
+          cd dist
+          set -- *-rdp-android-arm64.zip
+          test "$#" -eq 1 && test -s "$1"
+          sha256sum -c -- "$1.sha256"
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: android-v0.1.0-ci.${{ github.run_number }}

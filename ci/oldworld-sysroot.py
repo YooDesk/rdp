@@ -18,7 +18,7 @@ if download_only:
 root = Path(sys.argv[1]).absolute()
 cache = Path(sys.argv[2]).absolute()
 cache.mkdir(parents=True, exist_ok=True)
-marker = root / ('.yoodesk-sysroot-' + hashlib.sha256(lock_path.read_bytes()).hexdigest())
+marker = root / ('.component-sysroot-' + hashlib.sha256(lock_path.read_bytes()).hexdigest())
 if marker.is_file():
     print('Reusing pinned old-world sysroot')
     sys.exit(0)

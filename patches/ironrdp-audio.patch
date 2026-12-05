@@ -30,7 +30,7 @@ index 664e42e..4e6bd26 100644
  extern crate getrandom4 as _;
  extern crate time as _;
  
-+mod yoodesk_audio;
++mod browser_audio;
  mod canvas;
  mod clipboard;
  mod error;
@@ -100,7 +100,7 @@ index b22e444..e949b4a 100644
      }
  
 +    if let Some(callback) = audio_callback.clone() {
-+        connector.attach_static_channel(Rdpsnd::new(Box::new(crate::yoodesk_audio::BrowserAudio::new(callback))));
++        connector.attach_static_channel(Rdpsnd::new(Box::new(crate::browser_audio::BrowserAudio::new(callback))));
 +    } else if printer_backend.is_some() {
 +        connector.attach_static_channel(Rdpsnd::new(Box::new(NoopRdpsndBackend)));
 +    }
@@ -127,18 +127,18 @@ index b22e444..e949b4a 100644
 +    if use_display_control || audio_callback.is_some() {
 +        let mut dynamic = DrdynvcClient::new();
 +        if use_display_control { dynamic = dynamic.with_dynamic_channel(DisplayControlClient::new(|_| Ok(Vec::new()))); }
-+        if let Some(callback) = audio_callback { dynamic = dynamic.with_dynamic_channel(crate::yoodesk_audio::BrowserAudioDvc::new(callback)); }
++        if let Some(callback) = audio_callback { dynamic = dynamic.with_dynamic_channel(crate::browser_audio::BrowserAudioDvc::new(callback)); }
 +        connector.attach_static_channel(dynamic);
      }
  
      let (upgraded, server_public_key) =
-diff --git a/crates/ironrdp-web/src/yoodesk_audio.rs b/crates/ironrdp-web/src/yoodesk_audio.rs
+diff --git a/crates/ironrdp-web/src/browser_audio.rs b/crates/ironrdp-web/src/browser_audio.rs
 new file mode 100644
 index 0000000..eee6e36
 --- /dev/null
-+++ b/crates/ironrdp-web/src/yoodesk_audio.rs
++++ b/crates/ironrdp-web/src/browser_audio.rs
 @@ -0,0 +1,159 @@
-+//! YooDesk browser audio adapter, MIT. RDPSND protocol remains in upstream IronRDP.
++//! Browser audio adapter, MIT. RDPSND protocol remains in upstream IronRDP.
 +//! JS callbacks stay thread-local; the Send backend contains only an ID and PCM formats.
 +use ironrdp::dvc::{DvcClientProcessor, DvcEncode, DvcMessage, DvcProcessor};
 +use ironrdp::pdu::{PduResult, encode_err};

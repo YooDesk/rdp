@@ -1,13 +1,13 @@
 [package]
-name = "yoodesk-rdp"
+name = "rdp-plugin"
 version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
-description = "YooDesk rdp: independent native plugin architecture"
+description = "RDP native plugin"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
-name = "yoodesk_rdp"
+name = "rdp_plugin"
 path = "src/lib.rs"
 
 [dependencies]

@@ -7,6 +7,7 @@ import tarfile
 import tempfile
 import json
 import os
+import posixpath
 from pathlib import Path
 import shutil
 import subprocess
@@ -14,6 +15,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMIT = '11a0810cfbbabd8b8023875a05e3041216d4b01b'
+SOURCE_GIT_TREE = 'be01aba6b87214b665b88db909beac6497e0355f'
 BINDGEN = '0.2.126'
 SOURCE_SHA256 = '1210732fa81cfe7c92493b8d7dcde6a59503fc1b26d1134f0bb60780af6ea3c5'
 
@@ -29,9 +31,20 @@ def main():
             revision = subprocess.check_output(['git', '-C', str(submodule), 'rev-parse', 'HEAD'], text=True).strip()
             if revision != COMMIT:
                 raise RuntimeError('Initialize the pinned IronRDP submodule first')
-            data = subprocess.check_output(['git', '-C', str(submodule), 'archive', COMMIT])
+            tree = subprocess.check_output(['git', '-C', str(submodule), 'rev-parse', f'{COMMIT}^{{tree}}'], text=True).strip()
+            if tree != SOURCE_GIT_TREE:
+                raise RuntimeError('Unexpected IronRDP Git tree for ' + COMMIT)
+            data = subprocess.check_output(['git', '-C', str(submodule), '-c', 'core.autocrlf=false', 'archive', COMMIT])
             with tarfile.open(fileobj=io.BytesIO(data)) as archive:
-                archive.extractall(temp, filter='data')
+                links = [member for member in archive.getmembers() if member.issym()]
+                archive.extractall(temp, members=(member for member in archive.getmembers() if not member.issym()), filter='data')
+                for member in links:
+                    tarfile.data_filter(member, temp)
+                    target = posixpath.normpath(posixpath.join(posixpath.dirname(member.name), member.linkname))
+                    entry = archive.getmember(target)
+                    if not entry.isfile():
+                        raise RuntimeError('Expected a regular IronRDP archive link target: ' + target)
+                    (Path(temp) / member.name).write_bytes(archive.extractfile(entry).read())
         build_client(args, args.source.resolve(strict=True) if args.source else Path(temp))
 
 
@@ -94,7 +107,7 @@ def build_client(args, source):
     files = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in output.iterdir() if p.is_file() and p.name != 'source.json'}
     rustc = subprocess.check_output(['rustc', '--version'], text=True, env=env).strip()
     patches = {patch.name: hashlib.sha256(patch.read_text(encoding='utf-8').encode('utf-8')).hexdigest() for patch in patches_to_apply}
-    (output / 'source.json').write_text(json.dumps({'upstream': 'https://github.com/Devolutions/IronRDP', 'commit': COMMIT, 'source_tree_sha256': SOURCE_SHA256, 'rustc': rustc, 'wasm_bindgen': BINDGEN, 'workspace_adaptation': 'only browser member; omit FFI-only Diplomat patch; YooDesk RDPSND PCM adapter and CLIPRDR read sequencing', 'patches': patches, 'files': files}, indent=2)+'\n', encoding='utf-8')
+    (output / 'source.json').write_text(json.dumps({'upstream': 'https://github.com/Devolutions/IronRDP', 'commit': COMMIT, 'source_git_tree': SOURCE_GIT_TREE, 'source_tree_sha256': digest.hexdigest(), 'rustc': rustc, 'wasm_bindgen': BINDGEN, 'workspace_adaptation': 'only browser member; omit FFI-only Diplomat patch; RDPSND PCM adapter and CLIPRDR read sequencing', 'patches': patches, 'files': files}, indent=2)+'\n', encoding='utf-8')
     print('Built IronRDP browser client from', COMMIT)
 
 

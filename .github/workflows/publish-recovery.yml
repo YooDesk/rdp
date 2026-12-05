@@ -26,7 +26,21 @@ jobs:
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
-      - uses: YooDesk/common@9064a59be226f40f666b47c01000be7f4d7756d6
+      - name: Read locked common revision
+        id: common-revision
+        shell: bash
+        run: |
+          read -r mode type revision path <<< "$(git ls-tree HEAD -- frontend)"
+          [[ $mode == 160000 && $type == commit && $path == frontend && $revision =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$revision" >> "$GITHUB_OUTPUT"
+      - name: Checkout locked common revision
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/common
+          ref: ${{ steps.common-revision.outputs.sha }}
+          path: frontend
+          token: ${{ secrets.COMMON_READ_TOKEN || github.token }}
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         if: inputs.reuse_run_id != ''
         with:

@@ -4,6 +4,11 @@ from pathlib import Path
 import subprocess
 import sys
 
+from package import load_product
+
+product = load_product(Path(__file__).resolve().parents[1]).id.replace('-', '_')
+prefixes = ('DESK_ENGINE_', product + '_ENGINE_', product + '_TEST_')
+
 if sys.argv[1:2] == ['--inside']:
     root, workdir, *arguments = sys.argv[2:]
     environment = {
@@ -11,12 +16,15 @@ if sys.argv[1:2] == ['--inside']:
         'LANG': 'C.UTF-8', 'QEMU_LD_PREFIX': '/',
     }
     for key, value in os.environ.items():
-        if key in ('RUST_BACKTRACE', 'RUST_LOG') or key.startswith(('YOODESK_ENGINE_', 'YOODESK_TEST_')):
+        if key in ('RUST_BACKTRACE', 'RUST_LOG') or key.startswith(prefixes):
             environment[key] = value
     os.chroot(root)
     os.chdir(workdir)
-    os.execve('/tmp/yoodesk-qemu', ['/tmp/yoodesk-qemu', *arguments], environment)
+    os.execve('/tmp/component-qemu', ['/tmp/component-qemu', *arguments], environment)
 else:
-    root = os.environ['YOODESK_OLDWORLD_ROOT']
-    command = ['sudo', sys.executable, str(Path(__file__).resolve()), '--inside', root, os.getcwd(), *sys.argv[1:]]
+    root = os.environ['OLDWORLD_ROOT']
+    names = [key for key in os.environ
+             if key.isascii() and key.isidentifier() and (key in ('RUST_BACKTRACE', 'RUST_LOG', 'PRODUCT_BRAND_FILE') or key.startswith(prefixes))]
+    preserve = ['--preserve-env=' + ','.join(names)] if names else []
+    command = ['sudo', *preserve, sys.executable, str(Path(__file__).resolve()), '--inside', root, os.getcwd(), *sys.argv[1:]]
     sys.exit(subprocess.run(command).returncode)

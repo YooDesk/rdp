@@ -43,7 +43,21 @@ jobs:
       source_sha: ${{ steps.select.outputs.source_sha }}
     steps:
       - uses: actions/checkout@v4
-      - uses: YooDesk/common@9064a59be226f40f666b47c01000be7f4d7756d6
+      - name: Read locked common revision
+        id: common-revision
+        shell: bash
+        run: |
+          read -r mode type revision path <<< "$(git ls-tree HEAD -- frontend)"
+          [[ $mode == 160000 && $type == commit && $path == frontend && $revision =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$revision" >> "$GITHUB_OUTPUT"
+      - name: Checkout locked common revision
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/common
+          ref: ${{ steps.common-revision.outputs.sha }}
+          path: frontend
+          token: ${{ secrets.COMMON_READ_TOKEN || github.token }}
+          persist-credentials: false
       - id: select
         env:
           PLATFORM: ${{ inputs.platform || 'all' }}
@@ -59,7 +73,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.targets.outputs.source_sha }}
-      - uses: YooDesk/common@9064a59be226f40f666b47c01000be7f4d7756d6
+      - name: Read locked common revision
+        id: common-revision
+        shell: bash
+        run: |
+          read -r mode type revision path <<< "$(git ls-tree HEAD -- frontend)"
+          [[ $mode == 160000 && $type == commit && $path == frontend && $revision =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$revision" >> "$GITHUB_OUTPUT"
+      - name: Checkout locked common revision
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/common
+          ref: ${{ steps.common-revision.outputs.sha }}
+          path: frontend
+          token: ${{ secrets.COMMON_READ_TOKEN || github.token }}
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -109,7 +137,7 @@ jobs:
           if-no-files-found: error
   native:
     env:
-      YOODESK_SOURCE_SHA: ${{ needs.targets.outputs.source_sha }}
+      COMPONENT_SOURCE_SHA: ${{ needs.targets.outputs.source_sha }}
     needs: [browser, targets]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 360
@@ -120,7 +148,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.targets.outputs.source_sha }}
-      - uses: YooDesk/common@9064a59be226f40f666b47c01000be7f4d7756d6
+      - name: Read locked common revision
+        id: common-revision
+        shell: bash
+        run: |
+          read -r mode type revision path <<< "$(git ls-tree HEAD -- frontend)"
+          [[ $mode == 160000 && $type == commit && $path == frontend && $revision =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$revision" >> "$GITHUB_OUTPUT"
+      - name: Checkout locked common revision
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/common
+          ref: ${{ steps.common-revision.outputs.sha }}
+          path: frontend
+          token: ${{ secrets.COMMON_READ_TOKEN || github.token }}
+          persist-credentials: false
       - name: Apply reviewed build-only adapters to the pinned source
         if: inputs.source_ref != ''
         shell: bash
@@ -128,8 +170,8 @@ jobs:
           BUILD_TOOLS_SHA: ${{ github.sha }}
         run: |
           git fetch --depth 1 origin "$BUILD_TOOLS_SHA"
-          git show "$BUILD_TOOLS_SHA:ci/build_adapters.py" > "$RUNNER_TEMP/yoodesk-build-adapters.py"
-          python "$RUNNER_TEMP/yoodesk-build-adapters.py" "$YOODESK_SOURCE_SHA" "$BUILD_TOOLS_SHA"
+          git show "$BUILD_TOOLS_SHA:ci/build_adapters.py" > "$RUNNER_TEMP/component-build-adapters.py"
+          python "$RUNNER_TEMP/component-build-adapters.py" "$COMPONENT_SOURCE_SHA" "$BUILD_TOOLS_SHA"
       # Windows 的 build.rs 用这里的 Node 依赖生成可执行文件图标。
       - uses: actions/setup-node@v4
         if: runner.os == 'Windows'
@@ -186,7 +228,7 @@ jobs:
           RUSTFLAGS: '-C target-feature=+crt-static'
           _CL_: '/MT'
         run: |
-          $env:GITHUB_SHA=$env:YOODESK_SOURCE_SHA
+          $env:GITHUB_SHA=$env:COMPONENT_SOURCE_SHA
           cargo build --locked --release --lib
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked --lib
@@ -200,7 +242,7 @@ jobs:
           MACOSX_DEPLOYMENT_TARGET: '11.0'
         run: |
           rustup target add '${{ matrix.target }}'
-          export GITHUB_SHA="$YOODESK_SOURCE_SHA"
+          export GITHUB_SHA="$COMPONENT_SOURCE_SHA"
           cargo build --locked --release --lib --target '${{ matrix.target }}'
           cargo test --locked --lib --target '${{ matrix.target }}'
           python3 ci/package.py rdp --platform '${{ matrix.platform }}'
@@ -211,8 +253,8 @@ jobs:
         run: |
           mkdir -p .ci-cache/tools .ci-cache/vcpkg
           docker run --rm \
-            -e GITHUB_SHA="$YOODESK_SOURCE_SHA" -e RELEASE_VERSION \
-            -v "$PWD:/workspace" -v "$PWD/.ci-cache/tools:/opt/yoodesk-tools" \
+            -e GITHUB_SHA="$COMPONENT_SOURCE_SHA" -e RELEASE_VERSION \
+            -v "$PWD:/workspace" -v "$PWD/.ci-cache/tools:/opt/component-tools" \
             ubuntu:18.04 bash /workspace/ci/linux-build.sh rdp '${{ matrix.platform }}' '${{ matrix.target }}' '${{ matrix.triplet }}'
       - name: Cross-compile loong64/mips64el plugin and verify archive under QEMU
         if: matrix.cross && !matrix.oldworld
@@ -221,8 +263,8 @@ jobs:
         run: |
           mkdir -p .ci-cache/tools
           docker run --rm \
-            -e GITHUB_SHA="$YOODESK_SOURCE_SHA" -e RELEASE_VERSION -e RUST_VERSION='${{ env.RUST_VERSION }}' \
-            -v "$PWD:/workspace" -v "$PWD/.ci-cache/tools:/opt/yoodesk-tools" \
+            -e GITHUB_SHA="$COMPONENT_SOURCE_SHA" -e RELEASE_VERSION -e RUST_VERSION='${{ env.RUST_VERSION }}' \
+            -v "$PWD:/workspace" -v "$PWD/.ci-cache/tools:/opt/component-tools" \
             ubuntu:18.04 bash /workspace/ci/cross-build.sh '${{ matrix.platform }}' '${{ matrix.target }}' rdp
       - uses: actions/cache/restore@v4
         if: matrix.oldworld
@@ -240,7 +282,7 @@ jobs:
         if: matrix.oldworld
         shell: bash
         run: |
-          export GITHUB_SHA="$YOODESK_SOURCE_SHA"
+          export GITHUB_SHA="$COMPONENT_SOURCE_SHA"
           bash ci/oldworld-build.sh rdp
       - uses: actions/cache/save@v4
         if: always() && matrix.oldworld && steps.oldworld-inputs.outputs.cache-hit != 'true'
@@ -267,7 +309,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         if: inputs.release_id != ''
-      - uses: YooDesk/common@9064a59be226f40f666b47c01000be7f4d7756d6
+      - name: Read locked common revision
+        id: common-revision
+        shell: bash
+        run: |
+          read -r mode type revision path <<< "$(git ls-tree HEAD -- frontend)"
+          [[ $mode == 160000 && $type == commit && $path == frontend && $revision =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$revision" >> "$GITHUB_OUTPUT"
+      - name: Checkout locked common revision
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/common
+          ref: ${{ steps.common-revision.outputs.sha }}
+          path: frontend
+          token: ${{ secrets.COMMON_READ_TOKEN || github.token }}
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         if: inputs.reuse_run_id != ''
         with:
@@ -283,22 +339,26 @@ jobs:
           merge-multiple: true
       - name: Require every platform archive before publishing
         run: |
+          product_id=$(PYTHONPATH=frontend/python python3 -c 'from product import Product; print(Product.load().id)')
+          export product_id
           for platform in windows-x86 windows-x64 windows-arm64 linux-x64 linux-arm64 linux-loong64 linux-loong64-oldworld linux-mips64el macos-arm64 macos-x64; do
-            test -s "dist/yoodesk-rdp-$platform.zip"
-            (cd dist && sha256sum -c "yoodesk-rdp-$platform.zip.sha256")
+            test -s "dist/${product_id}-rdp-$platform.zip"
+            (cd dist && sha256sum -c "${product_id}-rdp-$platform.zip.sha256")
           done
       - name: Verify every archive identifies the pinned runtime source
         env:
           SOURCE_SHA: ${{ needs.targets.outputs.source_sha }}
         run: |
-          python3 - <<'PY'
+          PYTHONPATH=frontend/python python3 - <<'PY'
           import glob, hashlib, json, os, zipfile
+          from product import Product
+          product_id = Product.load().id
           archives = glob.glob('dist/*.zip')
           assert len(archives) == 10
           for archive in archives:
               with zipfile.ZipFile(archive) as bundle:
                   metadata = json.loads(bundle.read('plugin.json'))
-                  assert archive == 'dist/yoodesk-rdp-'+metadata['platform']+'.zip', archive
+                  assert archive == f'dist/{product_id}-rdp-'+metadata['platform']+'.zip', archive
                   assert metadata['id'] == 'rdp' and metadata['abi_version'] == 1, archive
                   assert metadata['source_commit'] == os.environ['SOURCE_SHA'], archive
                   assert hashlib.sha256(bundle.read(metadata['library'])).hexdigest() == metadata['sha256'], archive

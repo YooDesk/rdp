@@ -630,11 +630,11 @@ mod tests {
         bytes
     }
     #[tokio::test]
-    #[ignore = "requires YOODESK_RDP_TEST_HOST for a dedicated RDP target; sends no credentials"]
+    #[ignore = "requires RDP_TEST_HOST for a dedicated RDP target; sends no credentials"]
     async fn real_rdp_negotiation_binds_retry_to_observed_certificate() {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let mut target = target();
-        target.host = std::env::var("YOODESK_RDP_TEST_HOST").expect("RDP test host");
+        target.host = std::env::var("RDP_TEST_HOST").expect("RDP test host");
         let system = system_verifier().await.unwrap();
         let make = |pin| {
             Arc::new(Verifier {

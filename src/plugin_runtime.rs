@@ -88,7 +88,7 @@ unsafe extern "C" fn start(
                 let own = legacy.with_extension(format!(
                     "{}.json",
                     env!("CARGO_PKG_NAME")
-                        .strip_prefix("yoodesk-")
+                        .strip_suffix("-plugin")
                         .ok_or_else(|| error("invalid plugin identity"))?
                 ));
                 if own.is_file() {
@@ -112,7 +112,7 @@ unsafe extern "C" fn start(
             let (stop, shutdown) = watch::channel(false);
             let (sessions, events) = watch::channel(0u32);
             let (ready, started) = std::sync::mpsc::sync_channel(1);
-            let thread = std::thread::Builder::new().name(format!("yoodesk-{}", env!("CARGO_PKG_NAME"))).spawn(move || {
+            let thread = std::thread::Builder::new().name(concat!(env!("PRODUCT_ID"), "-", env!("CARGO_PKG_NAME")).into()).spawn(move || {
             let run = || -> Result<(), ApiError> {
                 let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().map_err(|_| error("plugin runtime unavailable"))?;
                 runtime.block_on(async move {
@@ -130,7 +130,7 @@ unsafe extern "C" fn start(
                         let token = token.clone();
                         async move {
                             use subtle::ConstantTimeEq;
-                            let allowed = request.headers_mut().remove("x-yoodesk-plugin-token").is_some_and(|provided| bool::from(provided.as_bytes().ct_eq(token.as_bytes())));
+                            let allowed = request.headers_mut().remove(concat!("x-", env!("PRODUCT_ID"), "-plugin-token")).is_some_and(|provided| bool::from(provided.as_bytes().ct_eq(token.as_bytes())));
                             if !allowed { return StatusCode::FORBIDDEN.into_response(); }
                             // All identity-bearing headers were checked by the public/Connector host boundary.
                             next.run(request).await
@@ -348,6 +348,7 @@ static API: PluginApi = PluginApi {
 
 #[no_mangle]
 pub extern "C" fn yd_plugin_v1() -> *const PluginApi {
+    std::hint::black_box(concat!("\0product:", env!("PRODUCT_ID"), "\0", env!("PRODUCT_DISPLAY_NAME"), "\0"));
     &API
 }
 
@@ -377,10 +378,11 @@ mod startup_tests {
         };
         let input = serde_json::to_vec(&json!({
             "config": {
-                "product_id":"yoodesk", "public_origin":"https://localhost:30443",
+                "product_id":env!("PRODUCT_ID"), "public_origin":"https://localhost:30443",
                 "bind":"127.0.0.1:30443", "loopback_bind":"127.0.0.1:0",
                 "certificate":"test-unused.pem", "private_key":"test-unused.key",
-                "access_key_file":"test-unused-access.key", "enable_drm":false
+                "access_key_file":"test-unused-access.key", "enable_drm":false,
+                "connection_profiles_file":std::env::temp_dir().join(format!("plugin-start-{}.json", uuid::Uuid::new_v4()))
             },
             "service":false, "token":"a".repeat(64)
         })).unwrap();
