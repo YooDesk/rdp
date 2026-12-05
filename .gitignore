@@ -1,4 +1,7 @@
-/target/
+target/
+.venv/
+*.pyc
+/gateway/internal/viewerui/transport.js
 /desk-engine/target/
 /artifacts/
 /deps/
@@ -11,4 +14,9 @@
 *.key
 *.pem
 /.ci-cache/
+/.ci-tmp/
+/.codegraph/
+.env
+.env.*
+!.env.example
 /browser/
