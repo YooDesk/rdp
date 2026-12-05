@@ -11,9 +11,30 @@ export const base = `/${product}/webclient/${capability}/api/v2/`;
 const connectorAccess = new URLSearchParams(window.__yoodeskViewer?.query ?? location.search).get('gateway') === '1';
 // 必须先安装传输，再执行访问密码/邀请认证；LAN 完全不加载网关资源。
 const transportReady = connectorAccess
-  ? import(/* @vite-ignore */ `/${product}/transport/viewer.js`).then(module => module.attachViewer(product))
+  ? attachTransport()
   : Promise.resolve();
 transportReady.catch(() => {});
+async function attachTransport() {
+  let owner;
+  try {
+    if (
+      window.parent !== window &&
+      window.parent.location.origin === location.origin &&
+      window.parent.location.pathname.startsWith(`/${product}/webclient/`)
+    ) owner = window.parent.__yoodeskTransportReady;
+  } catch (error) {
+    if (error.name !== 'SecurityError') throw error;
+  }
+  if (owner) {
+    const transport = await owner;
+    if (transport.productID !== product || transport.origin !== location.origin)
+      throw new Error('viewer transport identity changed');
+    transport.attach(window);
+    return transport.state;
+  }
+  const module = await import(/* @vite-ignore */ `/${product}/transport/viewer.js`);
+  return module.attachViewer(product);
+}
 const accessBase = connectorAccess
   ? `/${product}/webclient/${capability}/connector-access/v2/`
   : `/${product}/webclient/access/v2/`;
