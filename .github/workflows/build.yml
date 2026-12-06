@@ -308,7 +308,6 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@v4
-        if: inputs.release_id != ''
       - name: Read locked common revision
         id: common-revision
         shell: bash
