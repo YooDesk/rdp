@@ -100,7 +100,9 @@ def build_client(args, source):
         raise RuntimeError(f'Expected wasm-bindgen {BINDGEN}, got {version}')
     output = ROOT / 'assets/ironrdp'
     output.mkdir(parents=True, exist_ok=True)
-    subprocess.run([str(tool), str(build / 'target/wasm32-unknown-unknown/production-wasm/ironrdp_web.wasm'), '--target', 'web', '--out-dir', str(output), '--out-name', 'ironrdp'], check=True)
+    subprocess.run([str(tool), str(build / 'target/wasm32-unknown-unknown/production-wasm/ironrdp_web.wasm'),
+                    '--target', 'web', '--remove-name-section', '--out-dir', str(output),
+                    '--out-name', 'ironrdp'], check=True)
     compress_wasm(output)
     for name in ['LICENSE-MIT', 'LICENSE-APACHE']:
         shutil.copyfile(source / name, output / name)
